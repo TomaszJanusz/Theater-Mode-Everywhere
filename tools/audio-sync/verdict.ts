@@ -39,8 +39,11 @@ export const LIMITS = {
    * from 25 to 34 ms between runs on the same sink.
    */
   delayMarginMs: 12,
-  /** No 30 s steady window may leave the first by more than this. Five runs: at most 0.8 ms (Chromium), 2.2 ms (Firefox). */
-  driftMs: { chromium: 3, firefox: 5 },
+  /**
+   * No 30 s steady window may leave the first by more than this. Six runs: at most 0.8 ms in Chromium; in Firefox
+   * 2.2 ms here and one step of 3.7 ms on a GitHub runner.
+   */
+  driftMs: { chromium: 3, firefox: 8 },
   /** The reference may read this much differently after the run. Five runs: 1.2 to 1.8 ms later (Chromium), within 0.3 ms (Firefox). */
   referenceMs: { chromium: 4, firefox: 4 },
   /**
