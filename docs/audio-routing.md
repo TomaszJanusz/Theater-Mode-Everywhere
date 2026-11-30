@@ -41,6 +41,11 @@ the picture of a native `<video>`, so the delay cannot be removed, only kept sma
   budget. A stage that needs look-ahead has to raise the budget on purpose.
 - **Dry and wet paths are not time-aligned.** Turning a stage on or off moves the
   sound by that stage's latency across the crossfade. Nothing accumulates.
+- **Firefox lands elsewhere after a short pause.** A routed element that was paused
+  for less than about 8 s resumes 0 to 21 ms later than before; after a longer pause
+  it returns within 5 ms. Suspending the context on pause is not the cause: the same
+  happens with a context that never suspends, and an element that was never routed
+  stays within 2 ms (TME-296). It does not accumulate.
 
 ## The sync check
 
@@ -63,9 +68,9 @@ own. `parec` records the sink, a matched filter finds the chirps, and the page's
 - **Drift.** Over five minutes with nothing changing, the offset ends where it began.
 - **Recovery.** After a pause, a seek, a speed change, 100 effect changes and stalls of
   the audio worklet thread, the offset is back where it was.
-- **Canary.** A last run ramps 40 ms of extra delay in behind the runtime. The delay
-  and drift rules must both flag it, or the check fails: it would no longer see what
-  it guards.
+- **Canary.** A last run ramps 40 ms of extra delay in behind the runtime. The check
+  must measure it as 40 ms and its drift rule must flag it, or the check fails: it
+  would no longer see what it guards.
 
 Each limit is a measured value plus a stated margin, on a null sink; a real device adds
 its own latency to the first rule's allowance and changes nothing else. The run takes
@@ -75,7 +80,9 @@ themselves (0.7 ms in Chromium, 1.2 ms in Firefox), and three for the reference,
 actions and the canary.
 
 Run it locally with a PulseAudio server and its `pactl` and `parec` (see
-[browser-tests.md](browser-tests.md) for a throwaway null sink):
+[browser-tests.md](browser-tests.md) for a throwaway null sink). The check creates its
+own 48 kHz sinks; give the server `default-sample-rate = 48000` (`daemon.conf`), or
+PulseAudio resamples Chromium's stream and the delay rule loosens by the 22 ms that adds:
 
 ```sh
 pnpm audio:sync                      # both engines, about 8 minutes

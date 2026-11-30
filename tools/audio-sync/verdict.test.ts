@@ -30,7 +30,8 @@ describe('sync verdict', () => {
     const verdict = judge(run('chromium', () => 72));
     assert.deepEqual(verdict.findings, []);
     assert.deepEqual(verdict.rows.map(row => row.name), ['never routed', 'all effects, start', 'all effects, end', 'added by routing', 'after pause', 'after seek', 'after speed change']);
-    assert.ok(Math.abs(verdict.rows[3].offset - 76) < 1);
+    assert.ok(Math.abs(verdict.added - 76) < 1, 'routing adds what separates the two elements');
+    assert.equal(verdict.rows[3].offset, verdict.added);
   });
 
   it('flags delay that base, output and chain latency do not explain', () => {

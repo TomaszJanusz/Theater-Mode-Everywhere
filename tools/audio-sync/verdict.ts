@@ -30,7 +30,9 @@ export const LIMITS = {
   /**
    * offset(all effects) - offset(never routed) may exceed baseLatency + outputLatency + chain budget by this.
    * Three runs of this check measured 3 to 6 ms less than that sum in both engines; with a video track and
-   * two output latencies the difference ranged from -6 to +6 ms (TME-293).
+   * two output latencies the difference ranged from -6 to +6 ms (TME-293). The rule is an upper bound: where
+   * PulseAudio resamples a stream (a server default of 44.1 kHz into the 48 kHz sink) the never-routed
+   * reference itself runs 22 ms late in Chromium and the bound loosens by as much, so the lane sets 48 kHz.
    */
   delayMarginMs: 15,
   /** Seconds at each end of the steady stretch whose medians are compared. */
@@ -42,7 +44,8 @@ export const LIMITS = {
   driftMs: { chromium: 3, firefox: 5 },
   /**
    * After an action the offset returns this close to the steady one. Three runs: within 1.1 ms (Chromium) and
-   * 4.9 ms (Firefox). A pause restarts Firefox's output stream, which has landed up to 19 ms later (TME-296).
+   * 4.9 ms (Firefox). After a pause shorter than about 8 s Firefox resumes a routed element up to 21 ms later
+   * than before, whether or not the context was suspended (TME-296), so a pause gets its own limit there.
    */
   recoveryMs: { chromium: 5, firefox: 12 },
   pauseRecoveryMs: { chromium: 5, firefox: 25 },
@@ -52,7 +55,12 @@ export const LIMITS = {
 
 export type Rule = 'measurement' | 'delay' | 'drift' | 'recovery' | 'canary';
 export type Finding = { rule: Rule; detail: string };
-export type Verdict = { rows: Array<{ name: string; chirps?: number; offset: number; limit?: string }>; findings: Finding[] };
+export type Verdict = {
+  rows: Array<{ name: string; chirps?: number; offset: number; limit?: string }>;
+  findings: Finding[];
+  /** What routing adds at the end of the steady stretch, against the element that was never routed. */
+  added: number;
+};
 
 const within = (heard: readonly Heard[], stretch: Stretch) => heard.filter(chirp => chirp.wall >= stretch.from && chirp.wall < stretch.to).map(chirp => chirp.offset);
 const ms = (value: number) => `${value.toFixed(1)} ms`;
@@ -87,5 +95,5 @@ export function judge(run: Run, limits: { edgeSeconds: number } = LIMITS): Verdi
     const offset = measure(`after ${stretch.name}`, within(run.routed, stretch), `within ${ms(limit)} of the end`);
     if (Math.abs(offset - last) > limit) findings.push({ rule: 'recovery', detail: `after ${stretch.name} the offset is ${ms(offset - last)} from before (limit ${ms(limit)})` });
   }
-  return { rows, findings };
+  return { rows, findings, added: last - native };
 }

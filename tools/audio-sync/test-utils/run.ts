@@ -25,7 +25,7 @@ const NEUTRAL: AudioSettings = { voice: 'off', leveling: 'off', bass: 'original'
 const CHANGES: AudioSettings[] = [{ ...NEUTRAL, echo: 'strong' }, NEUTRAL, { ...NEUTRAL, voice: 'strong', echo: 'light' },
   { ...NEUTRAL, leveling: 'strong' }, { ...NEUTRAL, bass: 'moaaarr', echo: 'strong' }, NEUTRAL, ALL_EFFECTS, { ...NEUTRAL, voice: 'light' }];
 /** The fault the canary run injects: this much extra delay, ramped in while all effects play. */
-const CANARY = { seconds: 0.04, over: 12, edgeSeconds: 8 };
+const CANARY = { seconds: 0.04, over: 12, edgeSeconds: 8, toleranceMs: 10 };
 
 const wall = () => performance.timeOrigin + performance.now();
 const pactl = (...args: string[]) => execFileSync('pactl', args, { encoding: 'utf8' }).trim();
@@ -101,7 +101,8 @@ async function play(browser: Browser, url: string) {
   };
 }
 
-type EngineResult = { engine: Engine; verdict: Verdict; canary: Finding[]; findings: Finding[]; context: Run['context']; heard: Heard[] };
+/** `canary`: the ms of injected delay the canary run measured. */
+type EngineResult = { engine: Engine; verdict: Verdict; canary: number; findings: Finding[]; context: Run['context']; heard: Heard[] };
 
 async function runEngine(engine: Engine, origin: string): Promise<EngineResult> {
   const sink = `te_sync_${engine}_${process.pid}`;
@@ -204,22 +205,28 @@ async function runEngine(engine: Engine, origin: string): Promise<EngineResult> 
     outputLatency: median(latencies.map(state => state.outputLatency))
   };
   const verdict = judge({ engine, native: inside(native), routed: heard, steady, after, context: runContext });
-  const flagged = judge({ engine, native: inside(native), routed: heard, steady: canary, after: [], context: runContext }, CANARY).findings;
+  // The canary must be measured as what was injected, and the drift rule must flag it.
+  const faulty = judge({ engine, native: inside(native), routed: heard, steady: canary, after: [], context: runContext }, CANARY);
+  const seen = faulty.added - verdict.added;
   const findings = [...verdict.findings];
-  for (const rule of ['delay', 'drift'] as const) {
-    if (!flagged.some(finding => finding.rule === rule)) {
-      findings.push({ rule: 'canary', detail: `${CANARY.seconds * 1000} ms of delay ramped in over ${CANARY.over} s did not break the ${rule} rule: the check cannot see what it guards` });
-    }
+  const injected = CANARY.seconds * 1000;
+  if (!(Math.abs(seen - injected) <= CANARY.toleranceMs)) {
+    findings.push({ rule: 'canary', detail: `${injected} ms of delay ramped in behind the runtime was measured as ${seen.toFixed(1)} ms: the check does not measure what it guards` });
   }
-  return { engine, verdict, canary: flagged, findings, context: runContext, heard };
+  if (!faulty.findings.some(finding => finding.rule === 'drift')) {
+    findings.push({ rule: 'canary', detail: `${injected} ms of delay ramped in over ${CANARY.over} s did not break the drift rule` });
+  }
+  return { engine, verdict, canary: seen, findings, context: runContext, heard };
 }
 
 function report(results: EngineResult[]): string {
   const lines: string[] = [];
-  for (const { engine, verdict, canary, findings } of results) {
+  for (const { engine, verdict, canary, findings, context } of results) {
     lines.push(`### ${engine}: ${findings.length ? 'FAILED' : 'in sync'}`, '', '| Stretch | Chirps | Offset, ms | Limit |', '| --- | --- | --- | --- |');
     for (const row of verdict.rows) lines.push(`| ${row.name} | ${row.chirps ?? ''} | ${row.offset.toFixed(1)} | ${row.limit ?? ''} |`);
-    lines.push('', ...findings.map(finding => `- **${finding.rule}**: ${finding.detail}`), '', `Canary flagged: ${canary.map(finding => finding.detail).join('; ') || 'nothing'}`, '');
+    lines.push('', ...findings.map(finding => `- **${finding.rule}**: ${finding.detail}`), '',
+      `Canary: ${CANARY.seconds * 1000} ms of injected delay measured as ${canary.toFixed(1)} ms. `
+      + `Context: ${context.sampleRate} Hz, base ${(context.baseLatency * 1000).toFixed(1)} ms, output ${(context.outputLatency * 1000).toFixed(1)} ms.`, '');
   }
   // What a pass does not cover belongs beside it.
   lines.push('A null sink has no latency of its own, constant or changing. This proves the extension\'s graph and these browser builds; '

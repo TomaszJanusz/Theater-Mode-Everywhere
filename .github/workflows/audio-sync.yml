@@ -32,6 +32,12 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      # Chromium opens its stream at the server's default rate. At PulseAudio's 44.1 kHz the 48 kHz sink
+      # resamples it and adds delay nobody reports, which loosens the delay rule (tools/audio-sync/verdict.ts).
+      - name: Make 48 kHz the PulseAudio default
+        run: |
+          mkdir -p ~/.config/pulse
+          echo 'default-sample-rate = 48000' > ~/.config/pulse/daemon.conf
       - name: Set up dependencies
         uses: $/.github/actions/setup
         timeout-minutes: 7
