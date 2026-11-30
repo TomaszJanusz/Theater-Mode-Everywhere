@@ -40,6 +40,9 @@ describe('sync verdict', () => {
     // Echo reduction that did not start leaves the chain 18.7 ms short, reported or not.
     assert.deepEqual(rules(run({ after: [] }, () => 77 - 18.7)), ['delay']);
     assert.deepEqual(rules(run({ echoStarted: false })), ['measurement']);
+    // Firefox reports its output latency less steadily and gets a wider margin; a worklet that did not answer still fails.
+    assert.deepEqual(rules(run({ engine: 'firefox', after: [] }, () => 74.6 + 15)), []);
+    assert.deepEqual(rules(run({ engine: 'firefox', after: [] }, () => 74.6 + 25)), ['delay']);
   });
 
   it('does not take latency the context cannot have for an explanation', () => {

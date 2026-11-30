@@ -34,11 +34,11 @@ export const LIMITS = {
   coverage: 0.8,
   agreeMs: 10,
   /**
-   * Routing adds baseLatency + outputLatency + the chain's budget, give or take this. Five runs measured 3.5 to
-   * 4.4 ms less than that sum in Chromium and 0.6 to 8.2 ms more in Firefox, whose reported output latency varied
-   * from 25 to 34 ms between runs on the same sink.
+   * Routing adds baseLatency + outputLatency + the chain's budget, give or take this. Seven runs measured 2.4 to
+   * 4.4 ms less than that sum in Chromium. Firefox measured 0.6 to 9.9 ms more: its reported output latency
+   * varied from 25 to 34 ms between runs on the same sink while what routing added did not.
    */
-  delayMarginMs: 12,
+  delayMarginMs: { chromium: 12, firefox: 18 },
   /**
    * No 30 s steady window may leave the first by more than this. Six runs: at most 0.8 ms in Chromium; in Firefox
    * 2.2 ms here and one step of 3.7 ms on a GitHub runner.
@@ -56,7 +56,7 @@ export const LIMITS = {
   pauseRecoveryMs: { chromium: 5, firefox: 25 },
   /** A null sink reports about 30 ms of output latency; a value outside this is not a measurement. */
   maxOutputLatency: 0.1,
-  /** The canary's injected delay must be measured this closely. Five runs read 40 ms as 39.7 to 40.1 (Chromium) and 33.3 to 43.5 ms (Firefox). */
+  /** The canary's injected delay must be measured this closely. Seven runs read 40 ms as 39.7 to 40.1 (Chromium) and 33.3 to 43.5 ms (Firefox). */
   canaryMs: 15
 } as const;
 
@@ -106,9 +106,10 @@ export function judge(run: Run): Verdict {
     verdict.findings.push({ rule: 'drift', detail: `with nothing changing the offset moved ${ms(steady.furthest - steady.first)} from its first window (limit ${ms(driftLimit)})` });
   }
   const expected = (baseLatency + outputLatency + latencyBudgetFrames(ALL_EFFECTS, sampleRate, run.engine) / sampleRate) * 1000;
-  if (verdict.rows.length > 1) verdict.rows[1].limit = `${ms(expected)} over the reference, give or take ${ms(LIMITS.delayMarginMs)}`;
-  if (Math.abs(steady.first - reference - expected) > LIMITS.delayMarginMs) {
-    verdict.findings.push({ rule: 'delay', detail: `routing adds ${ms(steady.first - reference)}; base, output and chain latency explain ${ms(expected)} (margin ${ms(LIMITS.delayMarginMs)})` });
+  const margin = LIMITS.delayMarginMs[run.engine];
+  if (verdict.rows.length > 1) verdict.rows[1].limit = `${ms(expected)} over the reference, give or take ${ms(margin)}`;
+  if (Math.abs(steady.first - reference - expected) > margin) {
+    verdict.findings.push({ rule: 'delay', detail: `routing adds ${ms(steady.first - reference)}; base, output and chain latency explain ${ms(expected)} (margin ${ms(margin)})` });
   }
   for (const window of run.after) {
     const limit = (window.name === 'after pause' ? LIMITS.pauseRecoveryMs : LIMITS.recoveryMs)[run.engine];
