@@ -31,18 +31,23 @@ export const AWAIT_ECHO_WORKLET = `
   };
 `;
 
+/** The real worklet module and the shipped DSP, by the paths a page loads them from; null for any other path. */
+export function echoWorkletAsset(pathname: string): { type: string; body: string | Buffer } | null {
+  if (pathname === '/echo-reduction.js') return { type: 'text/javascript', body: bundleModules(["import './platform/echo-reduction-worklet';"], 'EchoWorklet') };
+  if (pathname === '/echo-reduction.wasm') return { type: 'application/wasm', body: readFileSync(new URL('../../assembly/echo-reduction.wasm', import.meta.url)) };
+  return null;
+}
+
 /**
- * Serves the real worklet module and the shipped DSP from 127.0.0.1 for the calling test file (a secure context,
- * which AudioWorklet needs; Chromium does not route worklet requests through Playwright). Any other path is an
- * empty page, with the headers `pageHeaders` returns for it. Call at module top level.
+ * Serves those from 127.0.0.1 for the calling test file (a secure context, which AudioWorklet needs; Chromium
+ * does not route worklet requests through Playwright). Any other path is an empty page, with the headers
+ * `pageHeaders` returns for it. Call at module top level.
  */
 export function serveEchoWorklet(pageHeaders: (url: URL) => Record<string, string> = () => ({})): { origin(): string } {
-  const worklet = bundleModules(["import './platform/echo-reduction-worklet';"], 'EchoWorklet');
-  const wasm = readFileSync(new URL('../../assembly/echo-reduction.wasm', import.meta.url));
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname === '/echo-reduction.js') response.writeHead(200, { 'content-type': 'text/javascript' }).end(worklet);
-    else if (url.pathname === '/echo-reduction.wasm') response.writeHead(200, { 'content-type': 'application/wasm' }).end(wasm);
+    const asset = echoWorkletAsset(url.pathname);
+    if (asset) response.writeHead(200, { 'content-type': asset.type }).end(asset.body);
     else response.writeHead(200, { 'content-type': 'text/html', ...pageHeaders(url) }).end('<!doctype html><title>echo</title>');
   });
   let origin = '';

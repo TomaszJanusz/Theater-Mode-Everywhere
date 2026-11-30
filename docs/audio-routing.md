@@ -41,3 +41,46 @@ the picture of a native `<video>`, so the delay cannot be removed, only kept sma
   budget. A stage that needs look-ahead has to raise the budget on purpose.
 - **Dry and wet paths are not time-aligned.** Turning a stage on or off moves the
   sound by that stage's latency across the crossfade. Nothing accumulates.
+
+## The sync check
+
+The budget test cannot see the browser's side of the delay, or a delay that grows.
+[`tools/audio-sync`](../tools/audio-sync) measures it end to end, nightly and on
+dispatch ([`audio-sync.yml`](../.github/workflows/audio-sync.yml)); it is never a
+required check, and on pull requests it runs only when the check itself changes.
+GitHub schedules a workflow from the default branch only, so on `dev` it runs by
+dispatch or pull request until `dev` reaches `main`.
+
+Chromium and Firefox each play a generated WAV with a chirp at every whole second
+through the production runtime, chain and worklet into a PulseAudio null sink of their
+own. `parec` records the sink, a matched filter finds the chirps, and the page's
+`currentTime` says what the picture showed when each one left the browser
+([`signal.ts`](../tools/audio-sync/signal.ts)). The rules and their limits are in
+[`verdict.ts`](../tools/audio-sync/verdict.ts):
+
+- **Delay.** With every effect on, the element is later than one that was never routed
+  by no more than `baseLatency + outputLatency` plus the chain's budget, plus a margin.
+- **Drift.** Over five minutes with nothing changing, the offset ends where it began.
+- **Recovery.** After a pause, a seek, a speed change, 100 effect changes and stalls of
+  the audio worklet thread, the offset is back where it was.
+- **Canary.** A last run ramps 40 ms of extra delay in behind the runtime. The delay
+  and drift rules must both flag it, or the check fails: it would no longer see what
+  it guards.
+
+Each limit is a measured value plus a stated margin, on a null sink; a real device adds
+its own latency to the first rule's allowance and changes nothing else. The run takes
+about eight minutes for both engines at once: five of steady playback, the length at
+which a drift of about 1 ms a minute stands clear of what three clean runs moved by
+themselves (0.7 ms in Chromium, 1.2 ms in Firefox), and three for the reference, the
+actions and the canary.
+
+Run it locally with a PulseAudio server and its `pactl` and `parec` (see
+[browser-tests.md](browser-tests.md) for a throwaway null sink):
+
+```sh
+pnpm audio:sync                      # both engines, about 8 minutes
+pnpm audio:sync --engines=firefox --steady=60 --out=/tmp/audio-sync
+```
+
+It proves the extension's graph and the browser builds Playwright ships, not a real
+output device: a null sink has no latency of its own that could change.
