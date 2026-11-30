@@ -1,10 +1,10 @@
 name: Audio sync
 
-# Nightly, non-blocking lane (docs/audio-routing.md): Chromium and Firefox play chirp media through the
-# production audio runtime into a PulseAudio null sink, and the offset between what is heard and the media
-# clock must stay explained and constant. Hermetic: no third-party page, no audio hardware. It is never a
-# required check; on pull requests it runs only when the check itself changes, so an edit to it is proven
-# before the schedule (which GitHub runs from the default branch) picks it up.
+# Non-blocking lane (docs/audio-routing.md): Chromium and Firefox play tick media through the production audio
+# runtime into a PulseAudio null sink, and the offset between what is heard and the media clock must stay
+# explained and constant. Hermetic: no third-party page, no audio hardware. It is never a required check.
+# GitHub runs the schedule and offers the dispatch only once this file is on the default branch; until then
+# it runs on pull requests, and there only when the check itself changes (not when the audio runtime does).
 on:
   schedule:
     - cron: '11 4 * * *'
@@ -46,12 +46,4 @@ jobs:
           audio: 'true'
       - name: Measure sync
         timeout-minutes: 12
-        run: pnpm audio:sync --out=audio-sync-out
-      - name: Upload results
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: audio-sync-out
-          path: audio-sync-out/
-          if-no-files-found: ignore
-          retention-days: 7
+        run: pnpm audio:sync

@@ -4,7 +4,7 @@ import { describe, it, type TestContext } from 'node:test';
 import type { Page } from 'playwright';
 
 import { AUDIO_SETTING_NAMES, DEFAULT_AUDIO_SETTINGS, audioLevels, type AudioSettings } from '../audio-settings';
-import { LATENCY_SLACK_FRAMES, latencyBudgetFrames } from '../test-utils/audio-latency-budget';
+import { LATENCY_TOLERANCE_FRAMES, latencyBudgetFrames } from '../test-utils/audio-latency-budget';
 import { AWAIT_ECHO_WORKLET, ECHO_CHAIN_BUNDLE, serveEchoWorklet } from '../test-utils/echo-worklet-server';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
 import { testEngines, type TestEngine } from '../test-utils/test-engines';
@@ -27,8 +27,8 @@ function combinations(): AudioSettings[] {
  * Renders white noise through the chain at each of `cases` and returns, per case, the lag in frames at which
  * the output correlates best with the input. `extraFrames` puts a plain delay behind the chain.
  */
-const MEASURE = `(async ({ cases, rate, extraFrames, origin }) => {
-  const span = 4096, lags = 2400;
+const MEASURE = `(async ({ cases, rate, extraFrames, lags, origin }) => {
+  const span = 4096;
   const noise = (n) => {
     const data = new Float32Array(n);
     let seed = 7;
@@ -77,40 +77,37 @@ const MEASURE = `(async ({ cases, rate, extraFrames, origin }) => {
   return delays;
 })`;
 
+/** `lags`: how many frames of delay the search covers; it has to reach past the largest budget. */
 async function measure(test: TestContext, engine: TestEngine, cases: AudioSettings[], rate = 48_000, extraFrames = 0): Promise<number[]> {
   const context = await browsers[engine].newContext(test);
   const page: Page = await context.newPage();
   await page.goto(server.origin());
   await page.addScriptTag({ content: ECHO_CHAIN_BUNDLE });
-  return page.evaluate(`${MEASURE}(${JSON.stringify({ cases, rate, extraFrames, origin: server.origin() })})`) as Promise<number[]>;
+  const lags = latencyBudgetFrames(ALL, rate, engine) + extraFrames + 256;
+  return page.evaluate(`${MEASURE}(${JSON.stringify({ cases, rate, extraFrames, lags, origin: server.origin() })})`) as Promise<number[]>;
 }
 
-const label = (settings: AudioSettings) => AUDIO_SETTING_NAMES.map(name => `${name} ${settings[name]}`).join(', ');
 const ALL: AudioSettings = { voice: 'strong', leveling: 'strong', bass: 'moaaarr', echo: 'strong' };
-
+const label = (settings: AudioSettings) => AUDIO_SETTING_NAMES.map(name => `${name} ${settings[name]}`).join(', ');
 describe('latency of the audio chain', () => {
   for (const engine of testEngines()) {
-    it(`${engine}: every effect combination stays within its latency budget`, async (test) => {
+    it(`${engine}: every effect combination delays sound by its budget at 48 kHz`, async (test) => {
       const cases = combinations();
       const delays = await measure(test, engine, cases);
-      const over: string[] = [];
-      const under: string[] = [];
+      const off: string[] = [];
       for (const [index, settings] of cases.entries()) {
-        const budget = latencyBudgetFrames(settings, 48_000);
-        const row = `${label(settings)}: ${delays[index]} frames, budget ${budget}`;
-        if (delays[index] > budget) over.push(row);
-        // A stage that no longer delays, or a measurement that found nothing, leaves the budget meaningless.
-        if (delays[index] < budget - LATENCY_SLACK_FRAMES) under.push(row);
+        const budget = latencyBudgetFrames(settings, 48_000, engine);
+        // More is a regression in sync; less means a stage no longer runs, or the budget is stale.
+        if (Math.abs(delays[index] - budget) > LATENCY_TOLERANCE_FRAMES) off.push(`${label(settings)}: ${delays[index]} frames, budget ${budget}`);
       }
-      assert.deepEqual(over, [], 'no combination delays sound beyond its budget');
-      assert.deepEqual(under, [], 'and each budget is the delay its stages really add');
+      assert.deepEqual(off, []);
     });
 
     it(`${engine}: the budget follows the sample rate, and a delay behind the chain is measured`, async (test) => {
       const [neutral, all] = await measure(test, engine, [DEFAULT_AUDIO_SETTINGS, ALL], 44_100);
       assert.equal(neutral, 0, 'untouched audio is not delayed');
-      const budget = latencyBudgetFrames(ALL, 44_100);
-      assert.ok(all <= budget && all >= budget - LATENCY_SLACK_FRAMES, `all effects at 44.1 kHz: ${all} frames, budget ${budget}`);
+      const budget = latencyBudgetFrames(ALL, 44_100, engine);
+      assert.ok(Math.abs(all - budget) <= LATENCY_TOLERANCE_FRAMES, `all effects at 44.1 kHz: ${all} frames, budget ${budget}`);
       // What the first case must catch: 100 more frames anywhere in the path are 100 more frames measured.
       const [delayed, delayedAll] = await measure(test, engine, [DEFAULT_AUDIO_SETTINGS, ALL], 44_100, 100);
       assert.equal(delayed, 100);

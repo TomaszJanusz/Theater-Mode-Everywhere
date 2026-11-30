@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { captureClock, chirp, chirpOffsets, chirpWav, findChirps, median, type CaptureMark, type ClockSample } from './signal';
+import { captureClock, findTicks, median, tickOffsets, tickWav, type CaptureMark, type Tick } from './signal';
 
 const RATE = 16_000;
 
@@ -11,44 +11,43 @@ function noise(seed: number): () => number {
   return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 31 - 1;
 }
 
-/** A recording with a chirp starting at each of `starts` (fractional samples), at `gain`. */
-function recordingWith(starts: readonly number[], seconds: number, gain = 0.6): Int16Array {
-  const recording = new Float64Array(seconds * RATE);
-  const dense = chirp(RATE * 16);
-  for (const start of starts) {
-    // Sixteen times oversampled, so a chirp can start between two samples.
-    for (let i = Math.ceil(start); i < start + dense.length / 16; i++) recording[i] += gain * dense[Math.round((i - start) * 16)];
-  }
-  return Int16Array.from(recording, sample => Math.round(sample * 32767));
+/** `seconds` of ticks as a recorder at RATE would hold them, `shift` samples late and at `gain`. */
+function recorded(seconds: number, shift = 0, gain = 1): Int16Array {
+  const wav = tickWav(RATE, seconds);
+  const recording = new Int16Array(seconds * RATE + shift);
+  for (let i = 0; i < seconds * RATE; i++) recording[i + shift] = Math.round(gain * wav.readInt16LE(44 + i * 2));
+  return recording;
 }
 
 describe('sync signal', () => {
-  it('writes a WAV with a chirp at every whole second', () => {
-    const wav = chirpWav(48_000, 3);
-    assert.equal(wav.length, 44 + 3 * 48_000 * 2);
+  it('writes a WAV whose every second starts with a chirp and names itself by a second one', () => {
+    const wav = tickWav(48_000, 52);
+    assert.equal(wav.length, 44 + 52 * 48_000 * 2);
     assert.equal(wav.readUInt32LE(24), 48_000);
-    assert.equal(wav.readUInt32LE(40), 3 * 48_000 * 2);
-    const sample = (index: number) => wav.readInt16LE(44 + index * 2);
-    for (const second of [0, 1, 2]) {
-      const start = second * 48_000;
-      assert.ok(Math.abs(sample(start + 480)) + Math.abs(sample(start + 481)) > 1000, 'the chirp is sounding 10 ms into the second');
-      assert.equal(sample(start + 24_000), 0, 'and the rest of the second is silent');
+    const loud = (sample: number) => Math.abs(wav.readInt16LE(44 + sample * 2)) + Math.abs(wav.readInt16LE(44 + (sample + 1) * 2)) > 1000;
+    // 10 ms into each chirp: at the second, and 200 ms + 4 ms per second (modulo 50) later.
+    for (const [second, mark] of [[0, 0.2], [3, 0.212], [51, 0.204]]) {
+      assert.ok(loud(second * 48_000 + 480), `second ${second} starts with a chirp`);
+      assert.ok(loud(second * 48_000 + Math.round(mark * 48_000) + 480), `and is named ${mark} s later`);
+      assert.ok(!loud(second * 48_000 + 24_000), 'the rest is silent');
     }
   });
 
-  it('finds chirps to a fraction of a sample at any level, and nothing else', () => {
-    const starts = [1600.25, 17_600.5, 33_600.75, 49_600];
-    const loud = findChirps(recordingWith(starts, 4), RATE);
-    assert.equal(loud.length, starts.length);
-    for (const [index, start] of starts.entries()) assert.ok(Math.abs(loud[index] - start) < 0.2, `chirp at ${start} found at ${loud[index]}`);
-    const quiet = findChirps(recordingWith(starts, 4, 0.05), RATE);
-    assert.equal(quiet.length, starts.length, 'a compressor may leave it quiet');
+  it('finds every tick at any level and names its second, wherever in the recording it lies', () => {
+    const expected = Array.from({ length: 12 }, (_, second): Tick => ({ sample: second * RATE, second }));
+    assert.deepEqual(findTicks(recorded(12), RATE), expected);
+    assert.deepEqual(findTicks(recorded(12, 0, 0.05), RATE), expected, 'a compressor may leave it quiet');
+    // A whole second late: the same seconds, one second on. Nothing here can be taken for its neighbour.
+    assert.deepEqual(findTicks(recorded(12, RATE), RATE), expected.map(tick => ({ ...tick, sample: tick.sample + RATE })));
+  });
 
-    // A glitch is loud but is not the chirp.
-    const glitch = recordingWith([1600], 2);
+  it('leaves out a tick that lost its partner, and a glitch', () => {
+    const recording = recorded(8);
+    // Second 4 loses the chirp that names it; a loud burst of noise sits in second 6.
+    recording.fill(0, 4 * RATE + 0.15 * RATE, 4 * RATE + 0.5 * RATE);
     const random = noise(3);
-    for (let i = 20_000; i < 20_300; i++) glitch[i] = Math.round(8000 * random());
-    assert.deepEqual(findChirps(glitch, RATE).map(Math.round), [1600]);
+    for (let i = 6.6 * RATE; i < 6.63 * RATE; i++) recording[i] = Math.round(8000 * random());
+    assert.deepEqual(findTicks(recording, RATE).map(tick => tick.second), [0, 1, 2, 3, 5, 6, 7]);
   });
 
   it('maps recorded samples to wall time by their earliest arrivals, on a sink that runs fast', () => {
@@ -63,21 +62,20 @@ describe('sync signal', () => {
     }
   });
 
-  it('reads how far sound trails a media clock that advances in steps', () => {
-    // The page reads currentTime every 33 ms; it moves in 40 ms steps (Firefox) and stands still while paused.
-    const clock: ClockSample[] = [];
-    for (let wall = 0; wall < 20_000; wall += 33) {
-      const playing = wall < 9000 || wall >= 12_000;
-      const media = (playing ? (wall < 9000 ? wall : wall - 3000) : 9000) / 1000;
-      clock.push([1000 + wall, Math.floor(media / 0.04) * 0.04]);
+  it('reads how far a tick trails a media clock that advances in steps, by more than a second if it does', () => {
+    // The page reads the clocks every 13 ms. The routed one moves in 40 ms steps and stands still from 9 s to
+    // 12 s of wall time (paused).
+    const clock: number[] = [];
+    for (let wall = 0; wall < 20_000; wall += 13) {
+      const media = wall < 9000 ? wall : Math.max(9000, wall - 3000);
+      clock.push(1000 + wall, Math.floor(media / 40) * 0.04, 0);
     }
-    // Chirps leave the browser 70 ms after their second on the wall; one more is heard during the pause.
-    const walls = [2, 3, 4, 5, 6, 7, 8, 13, 14, 15].map(second => 1000 + second * 1000 + 70);
-    const heard = chirpOffsets([...walls, 1000 + 10_500], clock);
-    const playing = heard.filter(chirp => chirp.wall !== 1000 + 10_500);
-    assert.equal(playing.length, 10);
-    assert.ok(Math.abs(median(playing.slice(0, 7).map(chirp => chirp.offset)) - 70) < 8, `offset ${median(playing.map(chirp => chirp.offset))}`);
-    // After the pause the clock is three seconds behind the wall, and the chirps are still 70 ms late.
-    assert.ok(Math.abs(median(playing.slice(7).map(chirp => chirp.offset)) - 70) < 8);
+    // A tick naming second s is heard `late` ms after the media clock passed it; wall = sample here.
+    const heardAt = (second: number, late: number): Tick => ({ sample: 1000 + (second < 9 ? second : second + 3) * 1000 + late, second });
+    const offsets = (late: number) => tickOffsets([2, 3, 4, 5, 6, 7, 11, 12, 13].map(second => heardAt(second, late)), sample => sample, clock, 1).map(tick => tick.offset);
+    assert.equal(offsets(70).length, 9);
+    assert.ok(Math.abs(median(offsets(70)) - 70) < 6, `70 ms late reads ${median(offsets(70))}`);
+    assert.ok(Math.abs(median(offsets(1070)) - 1070) < 6, `1070 ms late reads ${median(offsets(1070))}, not 70`);
+    assert.deepEqual(tickOffsets([{ sample: 60_000, second: 4 }], sample => sample, clock, 1), [], 'a tick with no clock reading around it is left out');
   });
 });

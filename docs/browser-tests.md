@@ -635,11 +635,12 @@ path by hand: `pnpm build`, then
 
 ## Audio sync lane (TME-295)
 
-`.github/workflows/audio-sync.yml` measures, nightly and on dispatch, how far sound trails the media clock once an
-element is routed through the audio graph, in Chromium and Firefox on a PulseAudio null sink. It is not a required
-check. What it asserts, where its limits come from and how to run it locally are in
+`.github/workflows/audio-sync.yml` measures how far sound trails the media clock once an element is routed through
+the audio graph, in Chromium and Firefox on a PulseAudio null sink. It is not a required check, and until its
+workflow is on the default branch it runs only on pull requests that change `tools/audio-sync/**` or the workflow.
+What it asserts, what it cannot show, where its limits come from and how to run it locally are in
 [`audio-routing.md`](audio-routing.md#the-sync-check). `tools/audio-sync/*.test.ts` cover its signal detection and
-rules in node, including that injected delay and drift fail them.
+rules in node, including the faults it must fail on.
 
 ## Recorded host fixtures (TME-134)
 

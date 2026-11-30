@@ -7,13 +7,22 @@ contracts for anything that changes the audio path.
 
 ## A routed element stays routed
 
-A media element can be captured by one `MediaElementAudioSourceNode` only, and neither
-Chromium nor Firefox hands it back to normal playback afterwards. The runtime therefore
-creates the graph on the first non-neutral setting and keeps it for the life of the
-element: turning every effect off, leaving theater mode or an in-page navigation that
-reuses the element leaves it routed. Only a reload, or the player replacing the
-element, ends it. Keep neutral settings from creating a graph, and do not add a path
-that routes an element the viewer has not asked to process.
+The runtime creates one graph per element, on the first non-neutral setting, and keeps
+it for the life of the element: turning every effect off, leaving theater mode or an
+in-page navigation that reuses the element leaves it routed. Only a reload, or the
+player replacing the element, ends it. That is the extension's policy, and what the
+browsers enforce differs:
+
+- Chromium 153 rejects a second `MediaElementAudioSourceNode` for an element, in the
+  same context, in another one, and after the first context was closed. Firefox 155
+  accepts one in all three cases.
+- In both, an element whose context was closed does not go back to normal playback: it
+  plays on in silence (measured with all effects on, Linux, PulseAudio null sink).
+
+So the runtime never closes the context of an element that is still in the document,
+and does not route a retired element again. Keep neutral settings from creating a
+graph, and do not add a path that routes an element the viewer has not asked to
+process.
 
 ## A routed element is not compensated for delay
 
@@ -32,62 +41,74 @@ grows one to one with the output device's latency (TME-293). An extension cannot
 the picture of a native `<video>`, so the delay cannot be removed, only kept small:
 
 - **The chain has a latency budget.** `latencyBudgetFrames`
-  ([`audio-latency-budget.ts`](../src/test-utils/audio-latency-budget.ts)) is the most
-  each combination of settings may add: 896 frames for echo reduction, 6 ms for each
+  ([`audio-latency-budget.ts`](../src/test-utils/audio-latency-budget.ts)) is what
+  each combination of settings adds: 896 frames for echo reduction, 6 ms for each
   compressor (voice, leveling and the limiter that guards every non-neutral setting)
-  and 128 frames for the oversampled ceiling of the top bass level, about 39 ms with
-  everything on. [`audio-latency.browser.test.ts`](../src/platform/audio-latency.browser.test.ts)
-  renders every combination offline in both engines and fails when one exceeds its
-  budget. A stage that needs look-ahead has to raise the budget on purpose.
+  and, for the oversampled ceiling of the top bass level, 128 frames in Chromium and 8
+  in Firefox; about 39 and 37 ms with everything on.
+  [`audio-latency.browser.test.ts`](../src/platform/audio-latency.browser.test.ts)
+  renders every combination offline at 48 kHz in both engines, and neutral and
+  everything-on at 44.1 kHz, and fails when one is more than two frames from its
+  budget. Other rates are not measured. A stage that needs look-ahead has to raise
+  the budget on purpose.
 - **Dry and wet paths are not time-aligned.** Turning a stage on or off moves the
   sound by that stage's latency across the crossfade. Nothing accumulates.
-- **Firefox lands elsewhere after a short pause.** A routed element that was paused
-  for less than about 8 s resumes 0 to 21 ms later than before; after a longer pause
-  it returns within 5 ms. Suspending the context on pause is not the cause: the same
-  happens with a context that never suspends, and an element that was never routed
-  stays within 2 ms (TME-296). It does not accumulate.
+- **Firefox lands elsewhere after a short pause.** In Firefox 155 on Linux with a
+  PulseAudio null sink, a routed element that was paused for less than about 8 s
+  resumed 0 to 21 ms later than before; after a longer pause it returned within 5 ms.
+  Suspending the context on pause is not the cause: the same happened with a context
+  that never suspends, and an element that was never routed stayed within 2 ms
+  (TME-296). It does not accumulate. Other platforms were not measured.
 
 ## The sync check
 
 The budget test cannot see the browser's side of the delay, or a delay that grows.
-[`tools/audio-sync`](../tools/audio-sync) measures it end to end, nightly and on
-dispatch ([`audio-sync.yml`](../.github/workflows/audio-sync.yml)); it is never a
-required check, and on pull requests it runs only when the check itself changes.
-GitHub schedules a workflow from the default branch only, so on `dev` it runs by
-dispatch or pull request until `dev` reaches `main`.
+[`tools/audio-sync`](../tools/audio-sync) measures both in real Chromium and Firefox
+([`audio-sync.yml`](../.github/workflows/audio-sync.yml)). It is never a required check.
+GitHub runs a schedule, and offers a manual dispatch, only for a workflow file on the
+default branch: until `dev` reaches `main` the lane runs on pull requests alone, and
+there only when `tools/audio-sync/**` or its workflow change. A pull request that
+changes the audio runtime does not start it.
 
-Chromium and Firefox each play a generated WAV with a chirp at every whole second
-through the production runtime, chain and worklet into a PulseAudio null sink of their
-own. `parec` records the sink, a matched filter finds the chirps, and the page's
-`currentTime` says what the picture showed when each one left the browser
-([`signal.ts`](../tools/audio-sync/signal.ts)). The rules and their limits are in
+Each browser plays a generated WAV of ticks into a PulseAudio null sink of its own: a
+chirp at every whole second and a second chirp whose distance names that second, so a
+tick that is a whole second late is not taken for the next one. `parec` records the
+sink, a matched filter finds the ticks, and the page's `currentTime` says where the
+media clock stood when each was heard ([`signal.ts`](../tools/audio-sync/signal.ts)).
+An element that is never routed plays alone before and after the routed one, as the
+reference. The rules and their limits are in
 [`verdict.ts`](../tools/audio-sync/verdict.ts):
 
-- **Delay.** With every effect on, the element is later than one that was never routed
-  by no more than `baseLatency + outputLatency` plus the chain's budget, plus a margin.
-- **Drift.** Over five minutes with nothing changing, the offset ends where it began.
-- **Recovery.** After a pause, a seek, a speed change, 100 effect changes and stalls of
-  the audio worklet thread, the offset is back where it was.
+- **Measurement.** Every window needs ticks for 80 % of its seconds that agree with
+  each other; the echo worklet must have answered; the context's latencies must be
+  ones a null sink can have; and the reference must read the same after the run as
+  before, or the recording's clock did not hold. Anything else fails as not measured.
+- **Delay.** With every effect on, the routed element trails the reference by
+  `baseLatency + outputLatency` plus the chain's budget, give or take a margin.
+- **Drift.** Over five minutes with nothing changing, none of the ten 30 s windows
+  leaves the first.
+- **Recovery.** After a pause, a seek, 1.5x and back to 1x, and 100 effect changes, the
+  offset is back where it was. Speed is measured only after it returned to 1x.
 - **Canary.** A last run ramps 40 ms of extra delay in behind the runtime. The check
   must measure it as 40 ms and its drift rule must flag it, or the check fails: it
   would no longer see what it guards.
 
-Each limit is a measured value plus a stated margin, on a null sink; a real device adds
-its own latency to the first rule's allowance and changes nothing else. The run takes
-about eight minutes for both engines at once: five of steady playback, the length at
-which a drift of about 1 ms a minute stands clear of what three clean runs moved by
-themselves (0.7 ms in Chromium, 1.2 ms in Firefox), and three for the reference, the
-actions and the canary.
+Each limit is a measured value plus a stated margin. The run takes about eight minutes
+for both engines at once: five of steady playback, the length at which a drift of
+about 1 ms a minute stands clear of what clean runs moved by themselves, and three for
+the reference, the actions and the canary.
+
+What it does not show: it compares sound with the media clock, not with video frames,
+on a sink that has no latency of its own, in the builds Playwright ships. A real output
+device adds its latency to the delay rule's allowance, uncompensated, and can change it
+while playing.
 
 Run it locally with a PulseAudio server and its `pactl` and `parec` (see
 [browser-tests.md](browser-tests.md) for a throwaway null sink). The check creates its
 own 48 kHz sinks; give the server `default-sample-rate = 48000` (`daemon.conf`), or
-PulseAudio resamples Chromium's stream and the delay rule loosens by the 22 ms that adds:
+PulseAudio resamples Chromium's stream and the reference runs 22 ms late:
 
 ```sh
 pnpm audio:sync                      # both engines, about 8 minutes
-pnpm audio:sync --engines=firefox --steady=60 --out=/tmp/audio-sync
+pnpm audio:sync --engines=firefox --steady=60
 ```
-
-It proves the extension's graph and the browser builds Playwright ships, not a real
-output device: a null sink has no latency of its own that could change.
