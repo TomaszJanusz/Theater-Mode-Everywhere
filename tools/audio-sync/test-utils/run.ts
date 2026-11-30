@@ -221,6 +221,9 @@ function report(results: EngineResult[]): string {
     for (const row of verdict.rows) lines.push(`| ${row.name} | ${row.chirps ?? ''} | ${row.offset.toFixed(1)} | ${row.limit ?? ''} |`);
     lines.push('', ...findings.map(finding => `- **${finding.rule}**: ${finding.detail}`), '', `Canary flagged: ${canary.map(finding => finding.detail).join('; ') || 'nothing'}`, '');
   }
+  // What a pass does not cover belongs beside it.
+  lines.push('A null sink has no latency of its own, constant or changing. This proves the extension\'s graph and these browser builds; '
+    + 'a real output device (Bluetooth, HDMI) adds its latency to what routing costs, uncompensated, and can change it while playing.');
   return lines.join('\n');
 }
 
