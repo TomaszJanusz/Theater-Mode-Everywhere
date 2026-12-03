@@ -192,6 +192,7 @@ function levelingStage(ctx: BaseAudioContext) {
 /**
  * Echo reduction, then voice, bass and leveling, with one limiter guarding full scale. Echo comes
  * first because the voice compressor would otherwise lift the room tails it removes.
+ * Every stage with look-ahead delays the sound against the picture; the budget is in docs/audio-routing.md.
  */
 export function createAudioChain(ctx: BaseAudioContext, echoSupport?: EchoSupport): AudioChain {
   const echo = echoStage(ctx, echoSupport);
