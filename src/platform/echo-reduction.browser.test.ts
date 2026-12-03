@@ -1,51 +1,24 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import path from 'node:path';
-import { after, before, describe, it, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { describe, it, type TestContext } from 'node:test';
 
 import type { Page } from 'playwright';
 
+import { AWAIT_ECHO_WORKLET, ECHO_CHAIN_BUNDLE, serveEchoWorklet } from '../test-utils/echo-worklet-server';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
-import { bundleModules } from '../test-utils/player-boot';
 import { testEngines } from '../test-utils/test-engines';
 
-// The real worklet module and the shipped DSP, served from 127.0.0.1 (a secure context, which
-// AudioWorklet needs; Chromium does not route worklet requests through Playwright). The audio
-// chain renders offline, so no audio device is involved.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CHAIN = bundleModules(["export { createAudioChain } from './platform/audio-graph';", "export { createEchoLoader, echoStage } from './platform/echo-reduction';"], 'EchoChain');
-const WORKLET = bundleModules(["import './platform/echo-reduction-worklet';"], 'EchoWorklet');
-const WASM = readFileSync(path.join(HERE, '../../assembly/echo-reduction.wasm'));
+// The audio chain renders offline, so no audio device is involved.
 // What a strict host sends: scripts from itself only, so WebAssembly may not compile.
 const STRICT_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'";
 
 const browsers = sharedEngineBrowsers();
-const server = createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-  if (url.pathname === '/echo-reduction.js') response.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKLET);
-  else if (url.pathname === '/echo-reduction.wasm') response.writeHead(200, { 'content-type': 'application/wasm' }).end(WASM);
-  else {
-    const headers: Record<string, string> = { 'content-type': 'text/html' };
-    if (url.searchParams.has('strict')) headers['content-security-policy'] = STRICT_CSP;
-    response.writeHead(200, headers).end('<!doctype html><title>echo</title>');
-  }
-});
-let origin = '';
-before(async () => {
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  origin = `http://127.0.0.1:${address.port}`;
-});
-after(() => { server.closeAllConnections(); server.close(); });
+const server = serveEchoWorklet((url): Record<string, string> => (url.searchParams.has('strict') ? { 'content-security-policy': STRICT_CSP } : {}));
 
 async function open(test: TestContext, engine: 'chromium' | 'firefox', strict = false): Promise<Page> {
   const context = await browsers[engine].newContext(test);
   const page = await context.newPage();
-  await page.goto(`${origin}/${strict ? '?strict' : ''}`);
-  await page.addScriptTag({ content: CHAIN });
+  await page.goto(`${server.origin()}/${strict ? '?strict' : ''}`);
+  await page.addScriptTag({ content: ECHO_CHAIN_BUNDLE });
   return page;
 }
 
@@ -83,21 +56,8 @@ const RENDER = `(async ({ echo, seconds, origin }) => {
   }
   const source = ctx.createBufferSource();
   source.buffer = buffer;
-  let answered;
-  const answer = new Promise(resolve => { answered = resolve; });
+  ${AWAIT_ECHO_WORKLET}
   let unavailable = false;
-  const Native = AudioWorkletNode;
-  window.AudioWorkletNode = class extends Native {
-    constructor(...args) {
-      super(...args);
-      // One task later, after the stage's own handler in this same dispatch has connected the node.
-      this.port.addEventListener('message', () => {
-        const next = new MessageChannel();
-        next.port1.onmessage = () => answered();
-        next.port2.postMessage(0);
-      });
-    }
-  };
   const chain = EchoChain.createAudioChain(ctx, {
     load: EchoChain.createEchoLoader(() => origin + '/echo-reduction.js'),
     onUnavailable: () => { unavailable = true; answered(); }
@@ -110,7 +70,7 @@ const RENDER = `(async ({ echo, seconds, origin }) => {
   const started = performance.now();
   const out = await ctx.startRendering();
   const renderMs = performance.now() - started;
-  window.AudioWorkletNode = Native;
+  restoreWorkletNode();
   chain.dispose();
   // The worklet adds 896 samples and the limiter that guards any effect its look-ahead; align on the dry voice.
   const L = out.getChannelData(0), input = buffer.getChannelData(0);
@@ -130,7 +90,7 @@ const RENDER = `(async ({ echo, seconds, origin }) => {
 })`;
 
 const render = (page: Page, echo: 'off' | 'light' | 'strong', seconds = 4) =>
-  page.evaluate(`${RENDER}(${JSON.stringify({ echo, seconds, origin })})`) as Promise<Result>;
+  page.evaluate(`${RENDER}(${JSON.stringify({ echo, seconds, origin: server.origin() })})`) as Promise<Result>;
 
 type Entry = { unavailable: boolean; lowest: number; step: number };
 
@@ -146,20 +106,8 @@ const ENTER = `(async ({ origin }) => {
   for (let ch = 0; ch < 2; ch++) buffer.getChannelData(ch).fill(0.4);
   const source = ctx.createBufferSource();
   source.buffer = buffer;
-  let answered;
-  const answer = new Promise(resolve => { answered = resolve; });
+  ${AWAIT_ECHO_WORKLET}
   let unavailable = false;
-  const Native = AudioWorkletNode;
-  window.AudioWorkletNode = class extends Native {
-    constructor(...args) {
-      super(...args);
-      this.port.addEventListener('message', () => {
-        const next = new MessageChannel();
-        next.port1.onmessage = () => answered();
-        next.port2.postMessage(0);
-      });
-    }
-  };
   const stage = EchoChain.echoStage(ctx, {
     load: EchoChain.createEchoLoader(() => origin + '/echo-reduction.js'),
     onUnavailable: () => { unavailable = true; answered(); }
@@ -175,7 +123,7 @@ const ENTER = `(async ({ origin }) => {
   // Resumed first: the stage fades only in a running context.
   void ctx.suspend(0.5).then(() => { void ctx.resume(); on = Math.round(ctx.currentTime * rate); stage.set('strong'); });
   const out = (await ctx.startRendering()).getChannelData(0);
-  window.AudioWorkletNode = Native;
+  restoreWorkletNode();
   stage.dispose();
   let lowest = Infinity, step = 0;
   for (let i = on; i < on + 0.06 * rate; i++) {
@@ -203,7 +151,7 @@ describe('echo reduction in the audio chain', () => {
     // Firefox has no OfflineAudioContext.suspend, so nothing can change while it renders offline.
     if (engine === 'chromium') it(`${engine}: comes on during sound without a dip or a jump`, async (test) => {
       const page = await open(test, engine);
-      const entry = await page.evaluate(`${ENTER}(${JSON.stringify({ origin })})`) as Entry;
+      const entry = await page.evaluate(`${ENTER}(${JSON.stringify({ origin: server.origin() })})`) as Entry;
       assert.equal(entry.unavailable, false);
       // Fading to the worklet before its 896 samples of latency had passed took the level from 0.4 to 0.15
       // and let it jump back in one sample.

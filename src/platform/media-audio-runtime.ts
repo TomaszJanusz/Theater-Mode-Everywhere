@@ -25,6 +25,7 @@ type MediaAudioGraph = {
 export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
   // A MediaElementSource cannot be recreated for the same element. Retain
   // its context across theater exit/reentry, but retire detached players.
+  // A routed element stays routed, and the browser no longer compensates its output delay: docs/audio-routing.md.
   const graphs = new Map<HTMLVideoElement, MediaAudioGraph>();
   const retiredVideos = new WeakSet<HTMLVideoElement>();
   // Neutral media needs no removal observer; do not retain it through the cache.

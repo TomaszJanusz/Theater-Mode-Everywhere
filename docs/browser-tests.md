@@ -103,9 +103,11 @@ for the right reason:
   as a pause during a pending resume are exact. The DSP graph topology is checked
   against a fake context.
 - **Browser, no audio device** (`audio-graph.browser.test.ts` renders through
-  `OfflineAudioContext`; `media-audio-runtime-wiring.browser.test.ts` drives the real
+  `OfflineAudioContext`; `audio-latency.browser.test.ts` measures the delay of every
+  effect combination the same way, against the budget in
+  [`audio-routing.md`](audio-routing.md); `media-audio-runtime-wiring.browser.test.ts` drives the real
   runtime against a controlled `AudioContext` stand-in for events, observers,
-  activation and iframes). Neither needs an audio server.
+  activation and iframes). None needs an audio server.
 - **Native** (`media-audio-runtime.browser.test.ts`, at most three cases per engine):
   real playback, pause, reload, reparenting and removal on a real context, and the
   spectrum of the stereo tone fixture. These launch with the autoplay policy relaxed
