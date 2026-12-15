@@ -13,11 +13,13 @@ const postOf = (href: string): string | null => {
   try { return patreonPostId(new URL(href)); } catch { return null; }
 };
 
-/** The vanity name in `https://www.patreon.com/<vanity>`, as the post's `article:author` names its campaign. */
+/** The vanity name in `https://www.patreon.com/cw/<vanity>` or `/<vanity>`, as the post's `article:author` names its campaign. */
 function campaignVanity(doc: Document): string | null {
   try {
     const url = new URL(doc.querySelector('meta[property="article:author"]')?.getAttribute('content') ?? '');
     const segments = url.pathname.split('/').filter(Boolean);
+    // `cw` is Patreon's creator route prefix, never a vanity itself.
+    if (segments[0] === 'cw') segments.shift();
     return url.protocol === 'https:' && url.hostname === 'www.patreon.com' && segments.length === 1 && VANITY.test(segments[0]) ? segments[0] : null;
   } catch {
     return null;
