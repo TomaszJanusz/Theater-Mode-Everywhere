@@ -2,12 +2,14 @@ import type { HostSeekDispatch, HostSeekInput, ProviderTimeline } from '../timel
 
 import {
   decodeTwitchDvrState,
+  planTwitchDvrSeek,
   TWITCH_DVR_DATASET,
   twitchDvrClock,
   twitchDvrLiveEnd,
   twitchDvrMatchesMedia,
   type TwitchDvrState
 } from './dvr';
+import { twitchShowsAd } from './media-player';
 
 /**
  * Isolated world: Twitch's live rewind on the theater timeline, from the state MAIN publishes on the video
@@ -27,10 +29,23 @@ function dvrState(video: HTMLVideoElement): TwitchDvrState | null {
   return entry.state && twitchDvrMatchesMedia(entry.state, video.duration) ? entry.state : null;
 }
 
+const LIVE: HostSeekDispatch = { detail: { live: true }, rememberResume: false };
+
+/**
+ * Stream time, which only Twitch's dvrSeek understands. The plan is MAIN's, so a rewind from the live load names the
+ * target MAIN will send (no nearer the edge than Twitch can play) and the bar shows that one; a seek with nothing to do
+ * on the live load still goes to MAIN, which drops it, instead of falling through to `currentTime`.
+ */
 function seekDispatch(video: HTMLVideoElement, input: HostSeekInput): HostSeekDispatch | null {
-  if (!dvrState(video)) return null;
-  // Stream time, which only Twitch's dvrSeek understands; MAIN decides whether the target means going live.
-  return { detail: input.atLiveEdge ? { live: true } : { time: input.target }, rememberResume: false };
+  const state = dvrState(video);
+  if (!state) return null;
+  // Twitch seeks nowhere during an ad (MAIN drops the request too): name the playhead, so the bar stays where it is.
+  const now = Date.now();
+  const playhead = twitchShowsAd(video) ? twitchDvrClock(state, video, now) : null;
+  if (playhead !== null) return { detail: { time: playhead }, rememberResume: false };
+  if (input.atLiveEdge) return LIVE;
+  const plan = planTwitchDvrSeek(state.phase, twitchDvrLiveEnd(state, video, now), { time: input.target });
+  return plan.kind === 'rewind' ? { detail: { time: plan.target }, rememberResume: false } : LIVE;
 }
 
 export const twitchTimeline: ProviderTimeline = {
@@ -38,13 +53,12 @@ export const twitchTimeline: ProviderTimeline = {
   liveHint: video => dvrState(video) !== null,
   liveBounds(video) {
     const state = dvrState(video);
-    const end = state && twitchDvrLiveEnd(state, video, Date.now());
-    return end ? { start: 0, end } : null;
+    return state ? { start: 0, end: twitchDvrLiveEnd(state, video, Date.now()) } : null;
   },
   readClock(video) {
     const state = video && dvrState(video);
-    return state ? twitchDvrClock(state, video.currentTime) : null;
+    return state ? twitchDvrClock(state, video, Date.now()) : null;
   },
   mediaSeek: seekDispatch,
-  liveSeek: video => dvrState(video) ? { detail: { live: true }, rememberResume: false } : null
+  liveSeek: video => dvrState(video) ? LIVE : null
 };

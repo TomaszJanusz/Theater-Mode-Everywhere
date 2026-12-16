@@ -7,7 +7,7 @@ import {
   parseLiveDuration,
   parseTwitchDvrContent,
   planTwitchDvrSeek,
-  LIVE_SNAP_MARGIN_SECONDS,
+  MIN_LIVE_REWIND_SECONDS,
   twitchDvrClock,
   twitchDvrLiveEnd,
   twitchDvrMatchesMedia,
@@ -25,8 +25,9 @@ const REWOUND_CONTENT = { type: 'vod', isDVR: true, dvrVideoID: VOD, vodID: VOD,
 const RETURNED_CONTENT = { ...LIVE_CONTENT, isDVR: true, videoOffset: 7887 };
 const T0 = 1_765_000_000_000;
 
-const live = (offset: number, liveEnd: number, sampledAt = T0): TwitchDvrState => ({ dvrVideoId: VOD, phase: 'live', offset, liveEnd, sampledAt });
-const rewound = (liveEnd: number, sampledAt = T0): TwitchDvrState => ({ dvrVideoId: VOD, phase: 'rewound', offset: 0, liveEnd, sampledAt });
+const live = (liveEnd: number, sampledAt = T0): TwitchDvrState => ({ dvrVideoId: VOD, phase: 'live', liveEnd, sampledAt });
+const rewound = (liveEnd: number, sampledAt = T0): TwitchDvrState => ({ dvrVideoId: VOD, phase: 'rewound', liveEnd, sampledAt });
+const INF = Number.POSITIVE_INFINITY;
 
 describe('Twitch live rewind availability', () => {
   it('offers rewind only where Twitch names the recording and allows this viewer to rewind it', () => {
@@ -66,24 +67,23 @@ describe('Twitch live rewind availability', () => {
 });
 
 describe('Twitch live rewind clock', () => {
-  it('runs in stream time on the live load and on the recording', () => {
-    // Live edge: currentTime 87.31 into a load that began 15649.85 s into the stream (Twitch showed 04:22:17).
-    assert.equal(twitchDvrClock(live(15649.85, 15737), 87.31), 15649.85 + 87.31);
-    // Rewound: the recording's own currentTime is stream time.
-    assert.equal(twitchDvrClock(rewound(15902), 7887.97), 7887.97);
-    assert.equal(twitchDvrClock(rewound(15902), Number.NaN), null);
+  it('runs in stream time: the edge on the live load, the recording\'s own clock rewound', () => {
+    // At the edge Twitch showed 04:22:17 (seekbar liveDuration 15737) while the live load's currentTime was 87.31.
+    assert.equal(twitchDvrClock(live(15737), { currentTime: 87.31, duration: INF }, T0), 15737);
+    assert.equal(twitchDvrClock(live(15737), { currentTime: 87.31, duration: INF }, T0 + 30_000), 15767);
+    // Twitch resets the live load to 0 when it pauses it and before a rewind's swap; the clock stays at the edge.
+    assert.equal(twitchDvrClock(live(15737), { currentTime: 0, duration: INF }, T0 + 2_000), 15739);
+    // Rewound: the recording's currentTime is stream time.
+    assert.equal(twitchDvrClock(rewound(15902), { currentTime: 7887.97, duration: 15751.233 }, T0), 7887.97);
+    assert.equal(twitchDvrClock(rewound(15902), { currentTime: Number.NaN, duration: 15751.233 }, T0), null);
   });
 
-  it('puts the live edge at the playhead while live, and advances it in real time while rewound', () => {
-    const media = { currentTime: 87.31, duration: Number.POSITIVE_INFINITY };
-    assert.equal(twitchDvrLiveEnd(live(15649.85, 15737), media, T0 + 30_000), 15649.85 + 87.31);
-    // Paused live, Twitch drops the buffer (position 0) and resumes at the edge: the bar stays at live.
-    assert.equal(twitchDvrLiveEnd(live(15649.85, 15737), { currentTime: 0, duration: Number.POSITIVE_INFINITY }, T0), 15649.85);
+  it('advances the live edge in real time, and stops it past a recording that stopped growing', () => {
     // Rewound to the middle: seekbar liveDuration 15902 (vodLength 15882), the recording growing in 10 s steps.
     const recording = { currentTime: 7909, duration: 15881.233 };
     assert.equal(twitchDvrLiveEnd(rewound(15902), recording, T0), 15902);
     assert.equal(twitchDvrLiveEnd(rewound(15902), recording, T0 + 8_000), 15910);
-    // The recording stopped growing (no new durationchange): the edge stops a minute past its end.
+    // No durationchange for an hour: the edge stops a minute past the recording's end.
     assert.equal(twitchDvrLiveEnd(rewound(15902), recording, T0 + 3_600_000), 15881.233 + 60);
     // A sample further ahead than that still stands; it only stops advancing.
     assert.equal(twitchDvrLiveEnd(rewound(16000), recording, T0 + 60_000), 16000);
@@ -92,27 +92,26 @@ describe('Twitch live rewind clock', () => {
   });
 
   it('trusts a published state only while the media agrees with its phase', () => {
-    assert.equal(twitchDvrMatchesMedia(live(15649.85, 15737), Number.POSITIVE_INFINITY), true);
-    assert.equal(twitchDvrMatchesMedia(live(15649.85, 15737), 15751.233), false);
+    assert.equal(twitchDvrMatchesMedia(live(15737), Number.POSITIVE_INFINITY), true);
+    assert.equal(twitchDvrMatchesMedia(live(15737), 15751.233), false);
     assert.equal(twitchDvrMatchesMedia(rewound(15902), 15751.233), true);
     // The swap's empty load and a live load the state has not caught up with.
     assert.equal(twitchDvrMatchesMedia(rewound(15902), Number.NaN), false);
     assert.equal(twitchDvrMatchesMedia(rewound(15902), Number.POSITIVE_INFINITY), false);
-    assert.equal(twitchDvrMatchesMedia(live(15649.85, 15737), Number.NaN), false);
+    assert.equal(twitchDvrMatchesMedia(live(15737), Number.NaN), false);
   });
 
   it('round-trips the published state and rejects anything else on the attribute', () => {
-    for (const state of [live(15649.85, 15737), rewound(15902)]) assert.deepEqual(decodeTwitchDvrState(encodeTwitchDvrState(state)), state);
+    for (const state of [live(15737), rewound(15902)]) assert.deepEqual(decodeTwitchDvrState(encodeTwitchDvrState(state)), state);
     for (const raw of [
       undefined, '', '{', '{}', '[]',
-      JSON.stringify(['x', 'live', 1, 2, T0]),
-      JSON.stringify([VOD, 'paused', 1, 2, T0]),
-      JSON.stringify([VOD, 'rewound', 5, 2, T0]), // the recording has no offset
-      JSON.stringify([VOD, 'live', -1, 2, T0]),
-      JSON.stringify([VOD, 'live', 1, 0, T0]),
-      JSON.stringify([VOD, 'live', 1, 1e9, T0]),
-      JSON.stringify([VOD, 'live', 1, 2, 'now']),
-      JSON.stringify([VOD, 'live', 1, 2, T0, 'extra']),
+      JSON.stringify(['x', 'live', 2, T0]),
+      JSON.stringify([VOD, 'paused', 2, T0]),
+      JSON.stringify([VOD, 'live', 0, T0]),
+      JSON.stringify([VOD, 'live', 1e9, T0]),
+      JSON.stringify([VOD, 'live', 2, 'now']),
+      JSON.stringify([VOD, 'live', 2, T0, 'extra']),
+      JSON.stringify([VOD, 'live', 0.5, 2, T0]), // the earlier shape, with a start offset
       `[${'1,'.repeat(200)}1]`
     ]) {
       assert.equal(decodeTwitchDvrState(raw), null, String(raw));
@@ -126,12 +125,14 @@ describe('Twitch live rewind clock', () => {
 describe('Twitch live rewind seeks', () => {
   const edge = 15737;
 
-  it('rewinds from the live edge, even a few seconds, without letting Twitch snap back to live', () => {
+  it('rewinds from the live load no nearer the edge than Twitch can play, with the real live duration', () => {
     assert.deepEqual(planTwitchDvrSeek('live', edge, { time: edge / 2 }), { kind: 'rewind', target: edge / 2, liveDuration: edge });
-    // Twitch's dvrSeek returns to live within 15–25 s of the duration it is given: a 5 s step passes one far enough ahead.
-    assert.deepEqual(planTwitchDvrSeek('live', edge, { time: edge - 5 }),
-      { kind: 'rewind', target: edge - 5, liveDuration: edge - 5 + LIVE_SNAP_MARGIN_SECONDS });
+    // ArrowLeft at live: dvrSeek snaps back to live within 15–25 s, and the recording may end 16 s behind the edge.
+    assert.deepEqual(planTwitchDvrSeek('live', edge, { time: edge - 5 }), { kind: 'rewind', target: edge - MIN_LIVE_REWIND_SECONDS, liveDuration: edge });
+    assert.deepEqual(planTwitchDvrSeek('live', edge, { time: edge - 29 }), { kind: 'rewind', target: edge - MIN_LIVE_REWIND_SECONDS, liveDuration: edge });
     assert.deepEqual(planTwitchDvrSeek('live', edge, { time: -3 }), { kind: 'rewind', target: 0, liveDuration: edge });
+    // A stream younger than that has nowhere to rewind to.
+    assert.deepEqual(planTwitchDvrSeek('live', 20, { time: 10 }), { kind: 'none' });
   });
 
   it('never reloads the live stream for a seek that lands at the edge it already plays', () => {
@@ -144,5 +145,7 @@ describe('Twitch live rewind seeks', () => {
     assert.deepEqual(planTwitchDvrSeek('rewound', 15902, { live: true }), { kind: 'live', liveDuration: 15902 });
     assert.deepEqual(planTwitchDvrSeek('rewound', 15902, { time: 15901 }), { kind: 'live', liveDuration: 15902 });
     assert.deepEqual(planTwitchDvrSeek('rewound', 15902, { time: 7909 - 60 }), { kind: 'rewind', target: 7849, liveDuration: 15902 });
+    // Near the edge on the recording, Twitch decides, as its own seekbar does: it may return to live.
+    assert.deepEqual(planTwitchDvrSeek('rewound', 15902, { time: 15892 }), { kind: 'rewind', target: 15892, liveDuration: 15902 });
   });
 });

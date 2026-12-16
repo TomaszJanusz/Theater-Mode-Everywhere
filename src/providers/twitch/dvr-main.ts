@@ -7,14 +7,14 @@ import {
   parseTwitchDvrContent,
   planTwitchDvrSeek,
   TWITCH_DVR_DATASET,
-  twitchDvrLiveEnd,
+  twitchDvrClock,
   twitchDvrMatchesMedia,
   twitchDvrPhase,
   type TwitchDvrContent,
   type TwitchDvrPhase,
   type TwitchDvrState
 } from './dvr';
-import { reactPropsAbove, twitchLoadedChannel, twitchLoadedVideo, twitchMediaPlayer, twitchShowsAd } from './media-player';
+import { reactPropsAbove, twitchLoadedChannel, twitchLoadedVideo, twitchMediaPlayer, twitchShowsAd, type TwitchMediaPlayer } from './media-player';
 
 /**
  * MAIN world. Reads Twitch's rewind state on player events, publishes it on the video for the isolated timeline, and
@@ -31,7 +31,7 @@ const RESAMPLE_DRIFT_SECONDS = 2;
 
 type DvrSeek = (target: number, liveDuration: number) => unknown;
 type Controls = { content: TwitchDvrContent; dvrSeek: DvrSeek };
-type Reading = { content: TwitchDvrContent; dvrSeek: DvrSeek; phase: TwitchDvrPhase | null; offset: number | null; liveEnd: number | null };
+type Reading = { content: TwitchDvrContent; dvrSeek: DvrSeek; phase: TwitchDvrPhase | null; loadedVideo: string | null; liveEnd: number | null };
 
 const playerOf = (video: HTMLVideoElement): Element | null => video.closest('.video-player');
 
@@ -78,29 +78,34 @@ function read(video: HTMLVideoElement, now: number): Reading | null {
   const controls = readControls(video);
   const player = controls && twitchMediaPlayer(video);
   if (!controls || !player) return null;
+  const loadedVideo = twitchLoadedVideo(player);
   const loadedChannel = twitchLoadedChannel(player);
-  const phase = twitchDvrPhase(controls.content, { video: twitchLoadedVideo(player), channel: loadedChannel });
+  const phase = twitchDvrPhase(controls.content, { video: loadedVideo, channel: loadedChannel });
   if (phase === 'live') rememberRecordingChannel(controls.content, loadedChannel);
-  let offset: number | null = null;
-  if (phase === 'rewound') offset = 0;
-  if (phase === 'live') {
-    const start = player.getStartOffset?.();
-    offset = typeof start === 'number' && Number.isFinite(start) && start >= 0 ? start : null;
-  }
-  let liveEnd = readSeekbarLiveEnd(video);
-  const previous = publishedState(video);
+  const liveEnd = sampleLiveEnd(video, phase === 'live' ? player : null, controls.content.dvrVideoId, now);
+  return { content: controls.content, dvrSeek: controls.dvrSeek, phase, loadedVideo, liveEnd };
+}
+
+/**
+ * The live edge now. Twitch's seekbar is the source; without it, the live load's `getStartOffset() + currentTime`
+ * stands in. Both can lag (Twitch resets the live load to 0 when it pauses it or tears it down for a rewind, and the
+ * offset trails a new load) but neither leads, so the highest of them and of this stream's last sample, advanced to
+ * now, is the edge.
+ */
+function sampleLiveEnd(video: HTMLVideoElement, liveLoad: TwitchMediaPlayer | null, dvrVideoId: string, now: number): number | null {
+  let end = readSeekbarLiveEnd(video) ?? 0;
+  const start = liveLoad?.getStartOffset?.();
   const position = video.currentTime;
-  if (phase === 'live' && offset !== null && Number.isFinite(position)) {
-    liveEnd = Math.max(liveEnd ?? 0, offset + position);
-  } else if (liveEnd === null && previous?.dvrVideoId === controls.content.dvrVideoId) {
-    // No seekbar to read (Twitch unmounted it): the last sample of this stream, advanced to now.
-    liveEnd = previous.liveEnd + Math.max(0, (now - previous.sampledAt) / 1000);
+  if (typeof start === 'number' && Number.isFinite(start) && start >= 0 && Number.isFinite(position) && position > 0) {
+    end = Math.max(end, start + position);
   }
-  return { content: controls.content, dvrSeek: controls.dvrSeek, phase, offset, liveEnd: liveEnd && liveEnd > 0 ? liveEnd : null };
+  const previous = publishedState(video);
+  if (previous?.dvrVideoId === dvrVideoId) end = Math.max(end, previous.liveEnd + Math.max(0, (now - previous.sampledAt) / 1000));
+  return parseLiveDuration(end);
 }
 
 function sameSample(previous: TwitchDvrState | null, next: TwitchDvrState): boolean {
-  if (!previous || previous.dvrVideoId !== next.dvrVideoId || previous.phase !== next.phase || previous.offset !== next.offset) return false;
+  if (!previous || previous.dvrVideoId !== next.dvrVideoId || previous.phase !== next.phase) return false;
   const advanced = previous.liveEnd + (next.sampledAt - previous.sampledAt) / 1000;
   return Math.abs(advanced - next.liveEnd) <= RESAMPLE_DRIFT_SECONDS;
 }
@@ -122,7 +127,8 @@ const switches = new WeakMap<HTMLVideoElement, Switch>();
 /**
  * Republish the video's rewind state. A stream without rewind, or Twitch internals that are missing or changed, remove
  * it, which leaves today's live and VOD behavior. While the player is between loads of the same stream (phase unknown)
- * the last state stays: the isolated side already refuses it until the media agrees.
+ * the last state stays: the isolated side already refuses it until the media agrees. Another stream, or another
+ * recording loaded before Twitch's props follow, drops it.
  */
 export function publishTwitchDvr(video: HTMLVideoElement, now = Date.now()): void {
   const reading = read(video, now);
@@ -132,32 +138,35 @@ export function publishTwitchDvr(video: HTMLVideoElement, now = Date.now()): voi
     if (video.dataset[TWITCH_DVR_DATASET] !== undefined) delete video.dataset[TWITCH_DVR_DATASET];
     return;
   }
-  if (reading.phase === null || reading.offset === null || reading.liveEnd === null) {
-    if (previous && previous.dvrVideoId !== reading.content.dvrVideoId) {
+  if (reading.phase === null || reading.liveEnd === null) {
+    const otherRecording = reading.loadedVideo !== null && reading.loadedVideo !== reading.content.dvrVideoId;
+    if (previous && (otherRecording || previous.dvrVideoId !== reading.content.dvrVideoId)) {
       switches.delete(video);
       delete video.dataset[TWITCH_DVR_DATASET];
     }
     return;
   }
-  const next: TwitchDvrState = {
-    dvrVideoId: reading.content.dvrVideoId, phase: reading.phase, offset: reading.offset, liveEnd: reading.liveEnd, sampledAt: now
-  };
+  const next: TwitchDvrState = { dvrVideoId: reading.content.dvrVideoId, phase: reading.phase, liveEnd: reading.liveEnd, sampledAt: now };
   if (!sameSample(previous, next)) video.dataset[TWITCH_DVR_DATASET] = encodeTwitchDvrState(next);
   finishSwitch(video, next, now);
 }
 
-/** A switch is over once the other load plays and the media agrees; the seek that waited for it runs then. */
+/**
+ * A switch is over once the other load plays and the media agrees; the seek that waited for it runs then. A switch
+ * that outlived its timeout (Twitch refused it, or another stream took over) runs nothing.
+ */
 function finishSwitch(video: HTMLVideoElement, state: TwitchDvrState, now: number): void {
   const pending = switches.get(video);
   if (!pending) return;
-  if (pending.dvrVideoId !== state.dvrVideoId) {
+  if (pending.dvrVideoId !== state.dvrVideoId || now >= pending.until) {
     switches.delete(video);
     return;
   }
   if (state.phase === pending.from || !twitchDvrMatchesMedia(state, video.duration)) return;
   switches.delete(video);
   const request = pending.next;
-  if (request && !('time' in request && Math.abs(request.time - (state.offset + video.currentTime)) <= SETTLED_SEEK_SECONDS)) {
+  const landed = twitchDvrClock(state, video, now);
+  if (request && !('time' in request && landed !== null && Math.abs(request.time - landed) <= SETTLED_SEEK_SECONDS)) {
     seek(video, request, now);
   }
 }
@@ -170,11 +179,8 @@ function seek(video: HTMLVideoElement, request: SeekRequest, now: number): void 
   }
   switches.delete(video);
   const reading = read(video, now);
-  const state = publishedState(video);
-  if (!reading?.phase || !state || twitchShowsAd(video)) return;
-  const liveEnd = Math.max(reading.liveEnd ?? 0, twitchDvrLiveEnd(state, video, now) ?? 0);
-  if (liveEnd <= 0) return;
-  const plan = planTwitchDvrSeek(reading.phase, liveEnd, request);
+  if (!reading?.phase || reading.liveEnd === null || twitchShowsAd(video)) return;
+  const plan = planTwitchDvrSeek(reading.phase, reading.liveEnd, request);
   if (plan.kind === 'none') return;
   const switching = plan.kind === 'live' || reading.phase === 'live';
   try {
