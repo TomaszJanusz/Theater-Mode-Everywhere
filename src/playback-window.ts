@@ -352,8 +352,8 @@ export function seekToMediaTime(media: HTMLVideoElement | PlaybackSurface, time:
     if (attempt.rememberResume) rememberHostSeekResume(video, resumeAfterSeek);
     // A host that cannot land on every time (one that rewinds no nearer its live edge than it can play) names where it
     // seeks instead: the bar shows that target.
-    const landing = attempt.detail.time;
-    if (typeof landing === 'number' && landing !== target) {
+    const landing = attempt.detail.time ?? target;
+    if (landing !== target) {
       rememberPendingMediaSeek(video, landing);
       notifyMediaSeekRequest(media, landing);
     }
@@ -366,9 +366,11 @@ export function seekToMediaTime(media: HTMLVideoElement | PlaybackSurface, time:
 export function seekToLive(video: HTMLVideoElement): boolean {
   const window = playbackWindow(video);
   if (!window.live) return false;
-  rememberPendingMediaSeek(video, window.end);
   const liveAttempt = hostLiveSeekAttempt(video);
-  if (liveAttempt || window.seekable) notifyMediaSeekRequest(video, window.end);
+  // As for seekToMediaTime: a host that cannot go live now names where it stays.
+  const landing = liveAttempt?.detail.time ?? window.end;
+  rememberPendingMediaSeek(video, landing);
+  if (liveAttempt || window.seekable) notifyMediaSeekRequest(video, landing);
   if (liveAttempt && requestHostMediaSeek(liveAttempt.detail)) return true;
   if (!window.seekable) {
     clearPendingMediaSeek(video);

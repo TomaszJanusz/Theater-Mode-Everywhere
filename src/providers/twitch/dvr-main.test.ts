@@ -9,7 +9,17 @@ const VOD = '2600000001';
 class FakeVideoElement {}
 (globalThis as { HTMLVideoElement?: unknown }).HTMLVideoElement ??= FakeVideoElement;
 
-type Host = { content: 'live' | 'rewound'; loaded: string; duration: number; time: number; edge: number; calls: number[][]; act: boolean };
+type Host = {
+  content: 'live' | 'rewound';
+  loaded: string;
+  duration: number;
+  time: number;
+  /** The seekbar's liveDuration; null while the seekbar is not mounted. */
+  edge: number | null;
+  offset: number;
+  calls: number[][];
+  act: boolean;
+};
 
 const fiber = (props: object, depth: number) => {
   let node: object = { memoizedProps: props };
@@ -19,7 +29,7 @@ const fiber = (props: object, depth: number) => {
 
 /** Twitch's player, controls and seekbar as MAIN reaches them (fiber depths as measured); `act: false` ignores dvrSeek. */
 function fakeTwitch(): { host: Host; video: HTMLVideoElement } {
-  const host: Host = { content: 'live', loaded: 'channel', duration: Infinity, time: 87.31, edge: 15737, calls: [], act: true };
+  const host: Host = { content: 'live', loaded: 'channel', duration: Infinity, time: 87.31, edge: 15737, offset: 15649.85, calls: [], act: true };
   const video = Object.create((globalThis as unknown as { HTMLVideoElement: { prototype: object } }).HTMLVideoElement.prototype) as HTMLVideoElement;
   const instance = {
     getHTMLVideoElement: () => video,
@@ -27,7 +37,7 @@ function fakeTwitch(): { host: Host; video: HTMLVideoElement } {
     getPath: () => host.loaded === 'channel'
       ? 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8'
       : `https://usher.ttvnw.net/vod/v2/${host.loaded}.m3u8`,
-    getStartOffset: () => 15649.85
+    getStartOffset: () => host.offset
   };
   const playback = {
     dvrSeek(target: number, liveDuration: number) {
@@ -40,7 +50,7 @@ function fakeTwitch(): { host: Host; video: HTMLVideoElement } {
     ? { type: 'live', channelLogin: 'somechannel', dvrVideoID: VOD, isDVRUnavailable: false }
     : { type: 'vod', isDVR: true, dvrVideoID: VOD, isDVRUnavailable: false };
   const controls = { parentElement: null, __reactFiber$t: fiber({ videoPlaybackContext: playback, get playerPublicPropsContext() { return { content: content() }; } }, 9) };
-  const seekbar = { parentElement: null, __reactFiber$t: fiber({ get liveDuration() { return host.edge; } }, 11) };
+  const seekbar = { parentElement: null, __reactFiber$t: fiber({ get liveDuration() { return host.edge ?? undefined; } }, 11) };
   const player = { querySelector: (selector: string) => selector.includes('player-seekbar') ? seekbar : selector.includes('player-controls') ? controls : null };
   Object.assign(video, {
     dataset: {},
@@ -52,6 +62,8 @@ function fakeTwitch(): { host: Host; video: HTMLVideoElement } {
   Object.defineProperty(video, 'duration', { get: () => host.duration });
   return { host, video };
 }
+
+const publishedEdge = (video: HTMLVideoElement): number => JSON.parse(video.dataset.teTwitchDvr!)[2] as number;
 
 function clock(t: TestContext): (ms: number) => void {
   t.mock.timers.enable({ apis: ['Date'], now: 1_765_000_000_000 });
@@ -106,5 +118,40 @@ describe('Twitch live rewind in MAIN', () => {
     publishTwitchDvr(video);
     assert.equal(video.dataset.teTwitchDvr, undefined);
     assert.equal(handleTwitchDvrSeek({ time: 10 }, video), false, 'the element fallback seeks a plain recording');
+  });
+
+  it('keeps the seekbar edge when the player names the live playlist while the element still plays the recording', t => {
+    const tick = clock(t);
+    const { host, video } = fakeTwitch();
+    // Going live: Twitch's props and player already name the channel, the element still plays the recording (its
+    // currentTime is stream time, so offset + currentTime would put the edge hours ahead).
+    Object.assign(host, { duration: 15751.233, time: 14994 });
+    publishTwitchDvr(video);
+    assert.ok(Math.abs(publishedEdge(video) - 15737) < 1);
+    tick(1_000);
+    Object.assign(host, { duration: Infinity, time: 3.2, edge: 15738 });
+    publishTwitchDvr(video);
+    assert.ok(Math.abs(publishedEdge(video) - 15737) < 3, 'an over-read must never become the floor');
+  });
+
+  it('ignores a previous broadcast\'s start offset once the seekbar has given the edge', t => {
+    clock(t);
+    const { host, video } = fakeTwitch();
+    publishTwitchDvr(video);
+    assert.ok(Math.abs(publishedEdge(video) - 15737) < 1);
+    host.offset = 40_000;
+    publishTwitchDvr(video);
+    assert.ok(Math.abs(publishedEdge(video) - 15737) < 1);
+  });
+
+  it('stands in the live load\'s offset only while the seekbar is missing and the element plays live', t => {
+    clock(t);
+    const { host, video } = fakeTwitch();
+    Object.assign(host, { edge: null, duration: 15751.233, time: 14994 });
+    publishTwitchDvr(video);
+    assert.equal(video.dataset.teTwitchDvr, undefined, 'a finite element is not the live load');
+    Object.assign(host, { duration: Infinity, time: 87.31 });
+    publishTwitchDvr(video);
+    assert.ok(Math.abs(publishedEdge(video) - (15649.85 + 87.31)) < 0.01);
   });
 });

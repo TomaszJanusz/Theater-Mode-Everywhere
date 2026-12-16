@@ -303,6 +303,17 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     assert.deepEqual([now.live, now.locked, now.disabled], [true, true, 'true']);
     assert.deepEqual(now.calls, []);
     assert.deepEqual(now.writes, []);
+
+    // A cold page: Twitch mounts the rewind props after the load's last media event. Playback's own timeupdates pick
+    // them up, without a pause.
+    await page.evaluate(() => { (window as unknown as { twitch: Host }).twitch.dvr = true; });
+    await page.waitForFunction(() => {
+      document.querySelector('video')!.dispatchEvent(new Event('timeupdate'));
+      return document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelector('.theater-scrubber-live-locked') === null;
+    });
+    now = await bar(page);
+    assert.deepEqual([now.live, now.behind, now.locked], [true, false, false], 'the rewind timeline appears at the edge');
+    near(now.value, now.edge, 1, 'at the edge Twitch reports');
     assert.deepEqual(errors, []);
   });
 }

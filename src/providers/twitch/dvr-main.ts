@@ -87,21 +87,25 @@ function read(video: HTMLVideoElement, now: number): Reading | null {
 }
 
 /**
- * The live edge now. Twitch's seekbar is the source; without it, the live load's `getStartOffset() + currentTime`
- * stands in. Both can lag (Twitch resets the live load to 0 when it pauses it or tears it down for a rewind, and the
- * offset trails a new load) but neither leads, so the highest of them and of this stream's last sample, advanced to
- * now, is the edge.
+ * The live edge now. Twitch's seekbar is the source. Only without it does the live load's `getStartOffset() +
+ * currentTime` stand in, and only while the element plays an infinite live load: the player can name the live playlist
+ * while the element still plays the recording, or keep a previous broadcast's offset, and either would over-read the
+ * edge. Both sources can lag (Twitch resets the live load to 0 when it pauses it or tears it down for a rewind) but
+ * neither leads, so the highest of the reading and this stream's last sample, advanced to now, is the edge.
  */
 function sampleLiveEnd(video: HTMLVideoElement, liveLoad: TwitchMediaPlayer | null, dvrVideoId: string, now: number): number | null {
-  let end = readSeekbarLiveEnd(video) ?? 0;
-  const start = liveLoad?.getStartOffset?.();
-  const position = video.currentTime;
-  if (typeof start === 'number' && Number.isFinite(start) && start >= 0 && Number.isFinite(position) && position > 0) {
-    end = Math.max(end, start + position);
-  }
+  let end = readSeekbarLiveEnd(video) ?? liveLoadEnd(video, liveLoad) ?? 0;
   const previous = publishedState(video);
   if (previous?.dvrVideoId === dvrVideoId) end = Math.max(end, previous.liveEnd + Math.max(0, (now - previous.sampledAt) / 1000));
   return parseLiveDuration(end);
+}
+
+function liveLoadEnd(video: HTMLVideoElement, liveLoad: TwitchMediaPlayer | null): number | null {
+  if (video.duration !== Number.POSITIVE_INFINITY) return null;
+  const start = liveLoad?.getStartOffset?.();
+  const position = video.currentTime;
+  if (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || !Number.isFinite(position) || position <= 0) return null;
+  return start + position;
 }
 
 function sameSample(previous: TwitchDvrState | null, next: TwitchDvrState): boolean {
@@ -227,13 +231,33 @@ export function twitchRewoundChannel(video: HTMLVideoElement): string | null {
 
 /** Events that start, end or reshape a load. Steady playback (`timeupdate`) never reads React props. */
 const REPUBLISH_EVENTS = ['loadstart', 'loadedmetadata', 'durationchange', 'playing', 'pause', 'seeked', 'emptied'] as const;
+/**
+ * On a cold page Twitch can mount its controls and seekbar after the load's last such event, which would leave the bar
+ * locked until the next pause. A load that publishes no state therefore retries on this many `timeupdate`s (about ten
+ * seconds), once per load, and stops at the first state.
+ */
+const COLD_RETRY_TIMEUPDATES = 40;
+/** Retries left for the video's current load; 0 once spent or once it published. */
+const coldRetries = new WeakMap<HTMLVideoElement, number>();
 
 export function installTwitchDvr(): void {
   // Media events do not bubble; capture on the document reaches the player's video however Twitch mounts it, and runs
   // before the theater's own listeners on the element, so they read the state of the load that fired the event.
   const onMedia = (event: Event) => {
     const video = event.target;
-    if (video instanceof HTMLVideoElement && video.closest('[data-a-target="video-ref"]')) publishTwitchDvr(video);
+    if (!(video instanceof HTMLVideoElement) || !video.closest('[data-a-target="video-ref"]')) return;
+    publishTwitchDvr(video);
+    if (video.dataset[TWITCH_DVR_DATASET] !== undefined) coldRetries.set(video, 0);
+    else if (event.type === 'loadstart' || !coldRetries.has(video)) coldRetries.set(video, COLD_RETRY_TIMEUPDATES);
+  };
+  const onTimeUpdate = (event: Event) => {
+    const video = event.target;
+    if (!(video instanceof HTMLVideoElement)) return;
+    const left = coldRetries.get(video);
+    if (!left) return;
+    publishTwitchDvr(video);
+    coldRetries.set(video, video.dataset[TWITCH_DVR_DATASET] === undefined ? left - 1 : 0);
   };
   for (const type of REPUBLISH_EVENTS) document.addEventListener(type, onMedia, true);
+  document.addEventListener('timeupdate', onTimeUpdate, true);
 }
