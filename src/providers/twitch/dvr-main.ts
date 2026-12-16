@@ -199,8 +199,13 @@ export function handleTwitchDvrSeek(detail: MediaSeekDetail, video: Element | nu
   if (!(video instanceof HTMLVideoElement) || video.dataset[TWITCH_DVR_DATASET] === undefined) return false;
   if (detail.live !== true && detail.time === undefined) return false;
   const now = Date.now();
+  const request: SeekRequest = detail.live === true ? { live: true } : { time: detail.time as number };
+  // This request supersedes one waiting for a reload; republishing may find the reload done and run it.
+  const pending = switches.get(video);
+  const waiting = pending !== undefined && now < pending.until;
+  if (waiting) pending.next = request;
   publishTwitchDvr(video, now);
-  seek(video, detail.live === true ? { live: true } : { time: detail.time as number }, now);
+  if (!waiting) seek(video, request, now);
   return true;
 }
 
