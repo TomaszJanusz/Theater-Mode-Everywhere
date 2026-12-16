@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Twitch's live rewind now works in theater mode on streams where Twitch offers it to you: click or drag the timeline, or use the seek keys, to rewind from the live edge. While rewound, the bar shows you are behind live, and clicking LIVE goes back to the live edge. Before, the timeline was locked at live, and a rewound stream looked like a finished recording with no way back to live. Streams without rewind behave as before.
 - Space now pauses and resumes the video in theater mode on sites whose player keeps its video inside a web component, such as Reddit posts, the Reddit feed and Reddit embeds. Before, Space did nothing there, while the play button and a click on the picture worked. Space in a text field still types a space.
 - On Twitch past broadcasts behind Twitch's content warning ("intended for certain audiences"), AutoTheater now waits until you choose Start Watching instead of entering theater behind the warning.
 - YouTube chapters show in theater mode again on videos opened from another YouTube page, such as Home, search, a recommendation or autoplay: the timeline marks them and the preview names them, as YouTube's own player does. Before, only a video loaded directly in a new tab had them. Chapters written in a description with the time after the title, such as "Intro - 0:00", are also recognized: on YouTube when it supplies no chapter list, and on Patreon.
