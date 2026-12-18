@@ -1,6 +1,6 @@
 # Privacy Policy — Theater Mode Everywhere
 
-**Last updated: 2026-10-16**
+**Last updated: 2026-12-18**
 
 Theater Mode Everywhere is developed by Tomasz Janusz. The extension sends no information about you or what you watch to the developer or any unrelated third party. It has no analytics, telemetry or extension account, and does not set cookies or download and run remote code. Direct requests to the video service and browser settings sync are explained below.
 
@@ -8,7 +8,7 @@ Theater Mode Everywhere is developed by Tomasz Janusz. The extension sends no in
 
 To enlarge players and provide playback controls, the extension reads video elements, subtitle and audio tracks and player information on the pages you open, including embedded frames. Optional Rich Theater Experience integrations use titles, chapters, subtitles, timeline previews and other playback information from YouTube, Vimeo, Patreon, Twitch, Disney+, Netflix, Bilibili, Bilibili.tv, Tencent Video / WeTV, Crunchyroll, iQIYI, SOOP and Rakuten Viki. This information is processed in memory, not saved as a viewing history or uploaded elsewhere.
 
-Tab addresses are read to apply website exclusions and show per-site status in the popup and toolbar icon. The extension does not record a list of pages you visit, video titles or viewing timestamps. SponsorBlock markers are read from the installed SponsorBlock extension's page elements; Theater Mode Everywhere does not call the SponsorBlock API.
+Tab addresses are read to apply website exclusions and show per-site status in the popup and toolbar icon. With Pause other tabs on, when the tab you are using starts playing sound, the extension checks which tabs the browser reports as playing sound and pauses their media. The extension does not record a list of pages you visit, video titles or viewing timestamps. SponsorBlock markers are read from the installed SponsorBlock extension's page elements; Theater Mode Everywhere does not call the SponsorBlock API.
 
 ## Requests to video services
 
@@ -25,7 +25,7 @@ The extension saves preferences with the browser's extension storage:
 - Keyboard shortcuts and excluded website host names you add.
 - Subtitle appearance and per-site subtitle preferences: on/off, language or track label, and whether the track is automatically generated. These preferences are keyed by site host name.
 - Per-site audio language: the language or "original" of the audio track you last chose on that site, keyed by site host name the same way.
-- Audio enhancement and volume-boost choices; video fit, picture alignment, subtitle-dependent layout, automatic theater entry and control visibility.
+- Audio enhancement and volume-boost choices, and whether to pause other tabs; video fit, picture alignment, subtitle-dependent layout, automatic theater entry and control visibility.
 - Native chat visibility, width and theme by service; Rich Theater Experience and SponsorBlock-marker switches.
 - Interface language, accent color and accessibility choices (contrast, transparency and motion).
 
@@ -36,7 +36,8 @@ These use `storage.sync`. If browser sync is enabled, settings — including exc
 ## Permissions
 
 - **storage:** save the settings and flags described above.
-- **tabs:** read tab addresses for website exclusions, popup status and background toolbar-icon updates.
+- **tabs:** read tab addresses for website exclusions, popup status and background toolbar-icon updates; with Pause other tabs on, read which tab is active and which tabs play sound or are muted.
+- **scripting:** only with Pause other tabs on, run the extension's own code in the tab that starts playing sound and in the tabs already playing sound, to check and pause their media.
 - **Access to all websites (`<all_urls>`):** detect and enhance video players on arbitrary sites and in frames, with content scripts in the page and extension worlds; request the service resources described above.
 - **theme (Firefox only):** read browser theme colors so the extension interface can match them.
 

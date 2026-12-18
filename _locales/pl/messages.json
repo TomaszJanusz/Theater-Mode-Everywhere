@@ -274,6 +274,12 @@
   "volumeBoostDescription": {
     "message": "Wzmocnij głośność do 300% za pomocą Web Audio API. Przy pierwszym wejściu w tryb kinowy z tą opcją może pojawić się krótki wskaźnik ładowania."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Wstrzymuj inne karty"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Gdy w karcie, której używasz, zacznie się odtwarzać film lub audio z dźwiękiem, odtwarzanie z dźwiękiem w pozostałych kartach i oknach, w tym muzyki, zostanie wstrzymane, w trybie kinowym i poza nim, również na wykluczonych stronach. Połączenia trwają dalej. Dźwięk, którego strona nie odtwarza przez element wideo lub audio, jak w niektórych grach, nie jest wykrywany. Wstrzymane odtwarzanie pozostaje wstrzymane, dopóki go nie wznowisz."
+  },
   "richTheaterExperienceTitle": {
     "message": "Rich Theater Experience (Eksperymentalne)"
   },

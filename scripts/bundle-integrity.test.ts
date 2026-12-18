@@ -5,7 +5,9 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { assertBackgroundScriptLoading, assertScopedScript, assertSelfContainedScript, assertWebAccessible } from './bundle-integrity';
+import {
+  assertBackgroundScriptLoading, assertScopedScript, assertScriptingInventory, assertSelfContainedScript, assertWebAccessible
+} from './bundle-integrity';
 
 const requireFromVite = createRequire(path.resolve(__dirname, '../node_modules/vite/package.json'));
 
@@ -115,4 +117,47 @@ it('makes the echo-reduction worklet and its DSP the only web-accessible code, u
     [[css, { resources: audio.resources }], /dynamic URLs/],
     [[css, { resources: ['audio/echo-reduction.js'], use_dynamic_url: true }, { resources: ['audio/echo-reduction.wasm'], use_dynamic_url: true }], /list only the worklet/]
   ] as const) assert.throws(() => assertWebAccessible(rules), reason);
+});
+
+it('scripting only runs one function in the isolated world: an exact inventory of packaged code', () => {
+  // The injected function, as minified: it reads only its parameters, its own names and the frame's globals.
+  const func = 'function Gt(e,t){const n=[document],o={led:new WeakSet};for(const r of n)r.querySelectorAll("*");return{n,o,u:Date.now()>t.until,e}}';
+  const call = (options: string) => `chrome.scripting.executeScript(${options}).then(r=>r)`;
+  const injects = '{target:{tabId:t,allFrames:!0},func:Gt,args:zt(e),injectImmediately:!0}';
+  const packaged = (background: string, others: Record<string, string> = {}) => new Map(Object.entries({
+    'background.js': `import{a as q}from"./assets/chunk.js";const zt=e=>[e,{until:Date.now()}];${func};${background}`,
+    'assets/chunk.js': 'export const a={files:["unrelated"]};',
+    // The privacy notice in Settings names the permission in prose.
+    'assets/options.js': 'const n="- **scripting:** only with Pause other tabs on";',
+    'content.js': '(()=>{const o={files:1};o.files})();',
+    ...others
+  }));
+  assert.doesNotThrow(() => assertScriptingInventory(packaged(call(injects))));
+  assert.doesNotThrow(() => assertScriptingInventory(packaged(call(injects.replace('Gt', '(e,t)=>t.until')))));
+  assert.doesNotThrow(() => assertScriptingInventory(packaged(`const Ht=function(e){return{e}};${call(injects.replace('Gt', 'Ht'))}`)));
+  for (const [scripts, reason] of [
+    // A loader in the page's world, a file loader, shorthand or computed, and an options object that is not literal.
+    [packaged(call(injects.replace('}', '},world:"MAIN"'))), /only run a function in the isolated world/],
+    [packaged(call('{target:{tabId:t},files:["providers/soop/isolated.js"]}')), /only run a function in the isolated world/],
+    [packaged(`const target={tabId:t},files=["p.js"];${call('{target,files}')}`), /only run a function in the isolated world/],
+    [packaged(call('{target:{tabId:t},["files"]:["p.js"]}')), /only run a function in the isolated world/],
+    [packaged(call('o')), /only run a function in the isolated world/],
+    // A function that imports a packaged file, in background.js or in a chunk it imports.
+    [packaged(`const Gt=()=>import("./providers/soop/isolated.js");${call(injects)}`), /background.js imports code at run time/],
+    [packaged(call(injects), { 'assets/chunk.js': 'export const a=()=>import("../providers/soop/isolated.js");' }), /assets\/chunk.js imports code at run time/],
+    // Any other use: registering scripts, another name for the API, or another file.
+    [packaged(`${call(injects)};chrome.scripting.registerContentScripts([])`), /Only background.js may use scripting, once/],
+    [packaged(`const{scripting:s}=chrome;s.executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged(`chrome["scripting"].executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged(`browser.scripting.executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged('', { 'content.js': call(injects) }), /Only background.js may use scripting, once/],
+    // A function reading a name of background.js, imported, or under a shorthand property: executeScript sends its
+    // source alone. An import or call is no function.
+    [packaged(`const Kt=10;function Jt(e){return e>Kt}${call(injects.replace('Gt', 'Jt'))}`), /reads Kt, declared outside it/],
+    [packaged(`function Jt(){return q.files}${call(injects.replace('Gt', 'Jt'))}`), /reads q, declared outside it/],
+    [packaged(`const Kt=1;function Jt(){return{Kt}}${call(injects.replace('Gt', 'Jt'))}`), /reads Kt, declared outside it/],
+    [packaged(`function Jt(){return Gt()}${call(injects.replace('Gt', 'Jt'))}`), /reads Gt, declared outside it/],
+    [packaged(call(injects.replace('Gt', 'q'))), /must inject a function declared in background.js/],
+    [packaged(call(injects.replace('Gt', 'zt(1)'))), /must inject a function declared in background.js/]
+  ] as const) assert.throws(() => assertScriptingInventory(scripts), reason);
 });

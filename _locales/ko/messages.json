@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Web Audio API를 사용하여 음량을 최대 300%까지 증폭합니다. 이 기능을 활성화한 상태에서 처음 영화관 모드에 진입하면 로딩 표시가 잠시 나타날 수 있습니다."
   },
+  "pauseOtherTabsTitle": {
+    "message": "다른 탭 일시정지"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "사용 중인 탭에서 동영상이나 오디오가 소리와 함께 재생되기 시작하면 다른 탭과 창에서 소리와 함께 재생 중인 항목을 음악까지 포함해 일시정지합니다. 영화관 모드 여부와 관계없이, 제외된 웹사이트에서도 마찬가지입니다. 통화는 계속됩니다. 페이지가 동영상이나 오디오 요소 없이 내는 소리(일부 게임 등)는 감지되지 않습니다. 다시 재생할 때까지 일시정지된 상태로 유지됩니다."
+  },
   "youtubeIntegrationTitle": {
     "message": "YouTube 연동"
   },
