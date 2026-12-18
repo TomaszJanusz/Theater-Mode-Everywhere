@@ -96,6 +96,7 @@ function profile(version: string, local: Record<string, unknown> = {}, sync: Rec
       if (Object.keys(changes).length) for (const listener of storageListeners) listener(changes, name);
     }
   });
+  const localArea = area('local', local);
   runInNewContext(code, {
     console,
     chrome: {
@@ -107,7 +108,7 @@ function profile(version: string, local: Record<string, unknown> = {}, sync: Rec
       tabs: { onActivated: ignore, onUpdated: ignore, async query() { return []; }, async create({ url }: { url: string }) { opened.push(url); } },
       storage: {
         onChanged: { addListener(listener: (changes: object, area: string) => void) { storageListeners.push(listener); } },
-        local: area('local', local), sync: area('sync', sync), session: noAnnouncement
+        local: localArea, sync: area('sync', sync), session: noAnnouncement
       },
       runtime: {
         id: 'extension', getURL: (file: string) => `chrome-extension://extension/${file}`,
@@ -127,7 +128,11 @@ function profile(version: string, local: Record<string, unknown> = {}, sync: Rec
     send: (message: object, sender: object = { id: 'extension' }) => new Promise<unknown>(resolve => {
       assert.equal(handlers.message!(message, sender, resolve), true);
     }),
-    refuse: (message: object, sender: object) => handlers.message!(message, sender, () => assert.fail('replied'))
+    refuse: (message: object, sender: object) => handlers.message!(message, sender, () => assert.fail('replied')),
+    /** The reply to a message, sent at once or later. */
+    ask: (message: object, sender: object = { id: 'extension' }) => new Promise<unknown>(resolve => { handlers.message!(message, sender, resolve); }),
+    /** A page's write to `chrome.storage.local`, reported to the background as the browser does. */
+    leave: (values: Record<string, unknown>) => localArea.set(values)
   };
 }
 
@@ -538,4 +543,50 @@ it('pauses other tabs only for the tab in front starting to play, and only with 
   await pausedOnce;
   assert.deepEqual(reads, judged);
   assert.deepEqual(injected.map(text => JSON.parse(text) as unknown), asked);
+});
+
+const SHOWN = { visible: true, width: 340, theme: 'native' };
+const chatUpdate = (changes: object) => ({ key: 'nativeChatPreferences', provider: 'youtube', changes, shown: SHOWN });
+const LEFT_KEY = 'settingUpdate:1734500000001c0ffee00-1111-4222-8333-444455556666';
+const savedChat = (background: ReturnType<typeof profile>) => plain(background.sync.nativeChatPreferences);
+/** Answered once every update queued before it has run. */
+const settled = (background: ReturnType<typeof profile>) =>
+  background.ask({ action: 'update-setting', update: { key: 'captionStyle', changes: { fontScale: 2 } } });
+
+it('applies an update a page left before the background started, ahead of the message that woke it', async () => {
+  const background = profile(CURRENT_VERSION, { [LEFT_KEY]: chatUpdate({ width: 400 }) }, { nativeChatPreferences: { youtube: SHOWN } });
+  assert.equal(await background.ask({ action: 'update-setting', update: chatUpdate({ width: 500 }) }), true);
+  assert.deepEqual(savedChat(background), { youtube: { ...SHOWN, width: 500 } });
+  assert.equal(LEFT_KEY in background.local, false);
+});
+
+it('applies an update a page leaves while the background runs', async () => {
+  const background = profile(CURRENT_VERSION, {}, { nativeChatPreferences: { youtube: SHOWN } });
+  await background.leave({ [LEFT_KEY]: chatUpdate({ width: 400 }) });
+  assert.equal(await settled(background), true);
+  assert.deepEqual(savedChat(background), { youtube: { ...SHOWN, width: 400 } });
+  assert.equal(LEFT_KEY in background.local, false);
+});
+
+it('applies a leaving page\'s update once, so a change sent between its copies stays', async () => {
+  const entry = chatUpdate({ width: 400 });
+  // The entry that woke the background is found at start and then reported stored; or the page's message comes first.
+  for (const copies of ['found at start, then reported stored', 'sent, then stored']) {
+    const found = copies.startsWith('found');
+    const background = profile(CURRENT_VERSION, found ? { [LEFT_KEY]: entry } : {}, { nativeChatPreferences: { youtube: SHOWN } });
+    if (!found) assert.equal(await background.ask({ action: 'update-setting', update: entry, key: LEFT_KEY }), true);
+    assert.equal(await background.ask({ action: 'update-setting', update: chatUpdate({ width: 500 }) }), true);
+    await background.leave({ [LEFT_KEY]: entry });
+    assert.equal(await settled(background), true);
+    assert.deepEqual(savedChat(background), { youtube: { ...SHOWN, width: 500 } }, copies);
+    assert.equal(LEFT_KEY in background.local, false, copies);
+  }
+});
+
+it('refuses a setting update sent with a key a leaving page does not make', async () => {
+  const background = profile(CURRENT_VERSION, { unrelated: 1 }, { nativeChatPreferences: { youtube: SHOWN } });
+  assert.equal(await background.ask({ action: 'update-setting', update: chatUpdate({ visible: false }), key: 'unrelated' }), false);
+  assert.equal(await settled(background), true);
+  assert.deepEqual(savedChat(background), { youtube: SHOWN });
+  assert.equal(background.local.unrelated, 1);
 });

@@ -1,5 +1,7 @@
+import { CHAT_PREFERENCES_KEY } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
+import { sendSettingUpdate } from '../core/setting-updates';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
 import { registeredHostPlayback, registeredHostVolume } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
@@ -190,7 +192,7 @@ import { createToolbar } from './toolbar';
 import { CONTROLS_VISIBILITY_ICON, KEEP_CONTROLS_VISIBLE_STORAGE_KEY, resolveKeepControlsVisible } from './controls-visibility';
 import { closeMenuPopover } from './menu-popover';
 import { installChatShortcutRelay, isChatDocument, isChatShortcutMessage, isNativeChatEvent } from '../chat';
-import { CHAT_PREFERENCES_STORAGE_KEY, hydrateChatPreferences, nativeChatState, startNativeChatSession, stopNativeChatSession, toggleNativeChat } from './chat';
+import { hydrateChatPreferences, nativeChatState, startNativeChatSession, stopNativeChatSession, toggleNativeChat } from './chat';
 
 const session = new PlayerSession();
 const frames = new FrameCoordinator(() => session.ensureNonce());
@@ -613,10 +615,7 @@ function executeCommand(command: PlayerCommand): void {
       if (toggleNativeChat()) showToolbar();
       break;
     case 'STEP_CAPTION_SIZE':
-      persistCaptionStyle({
-        ...ui().captionStyle,
-        fontScale: stepCaptionFontScale(ui().captionStyle.fontScale, command.direction)
-      });
+      persistCaptionStyle({ fontScale: stepCaptionFontScale(ui().captionStyle.fontScale, command.direction) });
       break;
     case 'CYCLE_VIDEO':
       cycleTheaterVideo(command.direction);
@@ -1024,15 +1023,14 @@ function applyProviderFlags(next: MediaProviderFlags): void {
   if (changed) wrapper?._syncAutoTheaterAvailability?.();
 }
 
+// The per-service maps and the caption style are saved by the background (sendSettingUpdate): this page's copy may
+// be older than storage, so it sends only the viewer's change.
+
 function persistCaptionPreference(pref: CaptionLanguagePreference): void {
   const host = captionPreferenceHost(window.location.hostname);
   if (!host) return;
   refs.captionPreferenceMap = upsertCaptionPreference(refs.captionPreferenceMap, host, pref);
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      chrome.storage.sync.set({ [CAPTION_PREF_STORAGE_KEY]: refs.captionPreferenceMap });
-    }
-  } catch (_) {}
+  sendSettingUpdate({ key: CAPTION_PREF_STORAGE_KEY, host, preference: pref }).catch(() => {});
 }
 
 function persistAudioPreference(preference: string | null): void {
@@ -1040,19 +1038,14 @@ function persistAudioPreference(preference: string | null): void {
   if (!host) return;
   refs.audioPreferenceMap = upsertAudioPreference(refs.audioPreferenceMap, host, preference);
   // The next item reads the in-memory map; a failed write only loses the choice for later visits.
-  if (typeof chrome === 'undefined' || !chrome.storage?.sync) return;
-  chrome.storage.sync.set({ [AUDIO_PREF_STORAGE_KEY]: refs.audioPreferenceMap }).catch((error: unknown) => {
+  sendSettingUpdate({ key: AUDIO_PREF_STORAGE_KEY, host, preference }).catch((error: unknown) => {
     console.warn('[Theater Everywhere] Could not save the audio language:', error);
   });
 }
 
-function persistCaptionStyle(style: CaptionStyle): void {
-  applyCaptionStyleToTheater(style);
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      chrome.storage.sync.set({ [CAPTION_STYLE_STORAGE_KEY]: style });
-    }
-  } catch (_) {}
+function persistCaptionStyle(changes: Partial<CaptionStyle>, save = true): void {
+  applyCaptionStyleToTheater({ ...ui().captionStyle, ...changes });
+  if (save) sendSettingUpdate({ key: CAPTION_STYLE_STORAGE_KEY, changes }).catch(() => {});
 }
 
 function applyCaptionStyleToTheater(style: CaptionStyle): void {
@@ -1374,9 +1367,14 @@ async function readPendingUpdate(): Promise<void> {
   }
 }
 
+/** Sync changes seen while the latest settings read is in flight: they are newer than its snapshot. */
+let changedDuringRead: Record<string, unknown> = {};
+
 async function checkBlacklistAndInit(): Promise<void> {
   const currentHostname = window.location.hostname;
   const epoch = ++settingsLoadEpoch;
+  const changedSinceRead: Record<string, unknown> = {};
+  changedDuringRead = changedSinceRead;
   const languageRevision = languageRuntime.revision;
   // A pending policy read must never auto-enter under the previous blacklist.
   autoTheaterPolicyAllowed = false;
@@ -1398,7 +1396,7 @@ async function checkBlacklistAndInit(): Promise<void> {
       SEEK_HOLD_STORAGE_KEY,
       SPONSORBLOCK_STORAGE_KEY,
       VOLUME_BOOST_STORAGE_KEY,
-      CHAT_PREFERENCES_STORAGE_KEY,
+      CHAT_PREFERENCES_KEY,
       KEEP_CONTROLS_VISIBLE_STORAGE_KEY,
       ...mediaProviderFlagStorageKeys(),
       ACCENT_COLOR_STORAGE_KEY,
@@ -1413,9 +1411,11 @@ async function checkBlacklistAndInit(): Promise<void> {
     if (epoch !== settingsLoadEpoch) return;
     await languageRuntime.set(data[LANGUAGE_STORAGE_KEY], languageRevision);
     if (epoch !== settingsLoadEpoch) return;
+    // The change listener already applied these; the snapshot must not take them back.
+    Object.assign(data, changedSinceRead);
     providerSettings = data[PROVIDER_SETTINGS_KEY];
     const blacklist = (data.blacklist || []) as string[];
-    hydrateChatPreferences(data[CHAT_PREFERENCES_STORAGE_KEY]);
+    hydrateChatPreferences(data[CHAT_PREFERENCES_KEY]);
     const saved = data.shortcuts || {};
     applyProviderFlags(resolveMediaProviderFlags(data as Record<string, unknown>));
     uiStore.dispatch({
@@ -2824,6 +2824,7 @@ export function bootstrapPlayerRuntime(): void {
         hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
       }
       if (areaName !== 'sync') return;
+      for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;
       if (changes[LANGUAGE_STORAGE_KEY]) void languageRuntime.set(changes[LANGUAGE_STORAGE_KEY].newValue);
 
       if (changes[SPONSORBLOCK_STORAGE_KEY]) {

@@ -4,7 +4,7 @@ import { describe, it, type TestContext } from 'node:test';
 import type { Page } from 'playwright';
 
 import { sharedEngineBrowsers } from '../../test-utils/engine-browsers';
-import { bootPlayer, bundleModules, bundlePlayer, enterTheater } from '../../test-utils/player-boot';
+import { SERVE_SETTING_UPDATES, bootPlayer, bundleModules, bundlePlayer, enterTheater } from '../../test-utils/player-boot';
 import { testEngines } from '../../test-utils/test-engines';
 import { vodVideoFixture } from '../../test-utils/video-fixtures';
 
@@ -396,8 +396,9 @@ describe('Disney+ audio in the shipped player', () => {
       await page.evaluate('window.__hive.paused = true; window.__setTracks(1)');
       await bootPlayer(page, {
         mainWorld: true,
-        bundle: bundlePlayer(["import './providers/disney/isolated';", "import './providers/disney/main-entry';"])
+        bundle: bundlePlayer(["import './providers/disney/isolated';", "import './providers/disney/main-entry';", SERVE_SETTING_UPDATES])
       });
+      await page.evaluate('TheaterTest.serveSettingUpdates()');
       await enterTheater(page);
       const row = page.locator('.theater-settings-menu .audio-track-btn');
       const rows = page.locator('#theater-audio-track-list .theater-cc-menu-item');

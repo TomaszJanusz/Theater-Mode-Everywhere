@@ -1,15 +1,20 @@
 import {
   ChatController,
-  clampChatWidth,
   DEFAULT_CHAT_WIDTH_PX,
   MAX_CHAT_WIDTH_PX,
   MIN_CHAT_WIDTH_PX,
-  type ChatPreference,
   type ChatState,
   type ChatTheme,
   normalizeChatTheme
 } from '../chat';
+import {
+  CHAT_PREFERENCES_KEY,
+  readChatPreferences,
+  type ChatPreferenceChanges,
+  type ChatPreferences
+} from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
+import { sendSettingUpdate } from '../core/setting-updates';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
 
 import { createChatSeparator } from './chat-separator';
@@ -18,10 +23,9 @@ import type { PlayerChromeContext } from './runtime-context';
 import { shortcutAriaKeyshortcuts, shortcutMarkup } from './shortcut-display';
 import { shortcutDisplayEnv } from './shortcuts';
 
-export const CHAT_PREFERENCES_STORAGE_KEY = 'nativeChatPreferences';
-type ChatPreferences = Partial<Record<MediaProviderId, ChatPreference>>;
-
 let preferences: ChatPreferences = {};
+/** Fields this page changed and has not saved yet. */
+let unsaved: ChatPreferenceChanges = {};
 let controller: ChatController | null = null;
 const subscribers = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -30,16 +34,23 @@ function notify(): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-function flushPersist(): void {
+/** Saves pending changes: now, or with `pagehide` as the page goes. */
+function flushPersist(leaving?: Event): void {
   if (persistTimer === undefined) return;
   clearTimeout(persistTimer);
   persistTimer = undefined;
   window.removeEventListener('pagehide', flushPersist);
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      void chrome.storage.sync.set({ [CHAT_PREFERENCES_STORAGE_KEY]: preferences }).catch(() => {});
-    }
-  } catch { /* Native chat remains usable when extension storage is unavailable. */ }
+  const pending = unsaved;
+  unsaved = {};
+  // Only the changed fields: this page's other values may be older than storage.
+  for (const provider of MEDIA_PROVIDER_IDS) {
+    const changes = pending[provider];
+    const shown = preferences[provider];
+    if (!changes || !shown) continue;
+    // A failed save is retried with the next change; native chat stays usable without extension storage.
+    sendSettingUpdate({ key: CHAT_PREFERENCES_KEY, provider, changes, shown }, !!leaving)
+      .catch(() => { unsaved[provider] = { ...changes, ...unsaved[provider] }; });
+  }
 }
 
 function schedulePersist(): void {
@@ -60,21 +71,7 @@ function displayedTheme(state: ChatState | null): ChatTheme {
 
 export function hydrateChatPreferences(value: unknown): void {
   if (!value || typeof value !== 'object') return;
-  const candidate = value as Record<string, unknown>;
-  const next: ChatPreferences = {};
-  for (const provider of MEDIA_PROVIDER_IDS) {
-    const entry = candidate[provider];
-    if (!entry || typeof entry !== 'object') continue;
-    const pref = entry as Partial<ChatPreference>;
-    if (typeof pref.visible === 'boolean' && typeof pref.width === 'number' && Number.isFinite(pref.width)) {
-      next[provider] = {
-        visible: pref.visible,
-        width: clampChatWidth(pref.width),
-        theme: normalizeChatTheme(pref.theme)
-      };
-    }
-  }
-  preferences = next;
+  preferences = readChatPreferences(value);
 }
 
 export function nativeChatState(): ChatState | null {
@@ -96,9 +93,9 @@ export function startNativeChatSession(onLayoutChange: () => void): void {
     onChange: notify,
     onLayoutChange,
     focusToggle: () => queryPlayerUi<HTMLButtonElement>('.theater-chat-toggle')?.focus(),
-    persistPreference: (provider, preference) => {
-      const theme = 'theme' in preference ? normalizeChatTheme(preference.theme) : storedTheme(provider);
-      preferences[provider] = { visible: preference.visible, width: preference.width, theme };
+    persistPreference: (provider, preference, changed) => {
+      preferences[provider] = preference;
+      unsaved[provider] = { ...unsaved[provider], [changed]: preference[changed] };
       schedulePersist();
     }
   });

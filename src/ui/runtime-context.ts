@@ -98,7 +98,8 @@ export type PlayerChromeActions = {
   persistCaptionPreference(pref: CaptionLanguagePreference): void;
   /** Saves this service's audio language; null returns it to the service default. */
   persistAudioPreference(preference: string | null): void;
-  persistCaptionStyle(style: CaptionStyle): void;
+  /** Shows `changes` at once and saves them unless a slider is still being dragged. */
+  persistCaptionStyle(changes: Partial<CaptionStyle>, save: boolean): void;
   persistVideoFitMode(mode: VideoFitMode): void;
   applyTheaterVideoFit(mode?: VideoFitMode): void;
   applySubtitleLayout(on: boolean): void;

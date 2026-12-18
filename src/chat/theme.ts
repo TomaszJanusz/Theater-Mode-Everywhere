@@ -11,9 +11,8 @@ export const CHAT_THEME_ATTRIBUTE = 'data-theater-chat-theme';
 const THEME_POLL_MS = 700;
 
 
-export function normalizeChatTheme(value: unknown): ChatTheme {
-  return value === 'light' || value === 'native' || value === 'dark' ? value : 'native';
-}
+// The background reads saved themes too, without this module's DOM work.
+export { normalizeChatTheme } from './preferences';
 
 /** Shared lifetime, readiness polling and restoration; adapters own the palette mechanism. */
 export class ChatThemeSession {
