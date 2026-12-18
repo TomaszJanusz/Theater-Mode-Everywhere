@@ -7,6 +7,8 @@ export type TwitchQuality = { group?: unknown; name?: unknown; height?: unknown 
  */
 export type TwitchMediaPlayer = {
   getHTMLVideoElement?: () => unknown;
+  /** Live: where this load of the channel playlist began, in seconds since the stream started. */
+  getStartOffset?: () => unknown;
   getLoadedChannelLogin?: () => unknown;
   getPath?: () => unknown;
   getSessionData?: () => unknown;
@@ -17,7 +19,7 @@ export type TwitchMediaPlayer = {
   setQuality?: (quality: TwitchQuality) => unknown;
   setAutoQualityMode?: (auto: boolean) => unknown;
 };
-type Fiber = { return?: Fiber | null; memoizedProps?: { mediaPlayerInstance?: unknown } | null };
+type Fiber = { return?: Fiber | null; memoizedProps?: Record<string, unknown> | null };
 
 /** How far up the tree the player component sits above the video's React host element (measured: 30). */
 const MAX_FIBER_DEPTH = 60;
@@ -35,19 +37,34 @@ const owns = (player: TwitchMediaPlayer, video: HTMLVideoElement) => player.getH
 export function twitchMediaPlayer(video: HTMLVideoElement): TwitchMediaPlayer | null {
   const cached = players.get(video);
   if (cached && owns(cached, video)) return cached;
-  let host: Element | null = video;
+  const candidate = reactPropsAbove(video, MAX_FIBER_DEPTH, props => {
+    const instance = props.mediaPlayerInstance as TwitchMediaPlayer | undefined;
+    return Boolean(instance) && typeof instance === 'object' && owns(instance as TwitchMediaPlayer, video);
+  })?.mediaPlayerInstance as TwitchMediaPlayer | undefined;
+  if (!candidate) return null;
+  players.set(video, candidate);
+  return candidate;
+}
+
+/**
+ * MAIN world only. The first props, walking up Twitch's React tree from the nearest host element at or above
+ * `element` (within four parents), that `accept` takes. The props are the page's: callers validate what they read.
+ */
+export function reactPropsAbove(
+  element: Element,
+  maxDepth: number,
+  accept: (props: Record<string, unknown>) => boolean
+): Record<string, unknown> | null {
+  let host: Element | null = element;
   let key: string | undefined;
   for (let hops = 0; host && hops < 4 && !key; hops += 1) {
     key = Object.keys(host).find(name => name.startsWith('__reactFiber'));
     if (!key) host = host.parentElement;
   }
   let fiber = key && host ? (host as unknown as Record<string, Fiber | undefined>)[key] : undefined;
-  for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth += 1, fiber = fiber.return ?? undefined) {
-    const candidate = fiber.memoizedProps?.mediaPlayerInstance as TwitchMediaPlayer | undefined;
-    if (candidate && typeof candidate === 'object' && owns(candidate, video)) {
-      players.set(video, candidate);
-      return candidate;
-    }
+  for (let depth = 0; fiber && depth < maxDepth; depth += 1, fiber = fiber.return ?? undefined) {
+    const props = fiber.memoizedProps;
+    if (props && typeof props === 'object' && accept(props)) return props;
   }
   return null;
 }

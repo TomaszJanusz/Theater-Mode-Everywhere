@@ -1,5 +1,6 @@
 import type { WatchPlayback } from '../watch-playback';
 
+import { twitchRewoundChannel } from './dvr-main';
 import { twitchLoadedChannel, twitchMediaPlayer, twitchPlayingBroadcast, twitchShowsAd } from './media-player';
 import { TWITCH_NAVIGATE_EVENT } from './navigation';
 import { twitchChannelSegment } from './routes';
@@ -46,13 +47,19 @@ function vodVideo(doc: Document): HTMLVideoElement | null {
  * The channel page's player, only once Twitch's media player reports the URL's channel live. After SPA
  * navigation the previous channel's stream keeps playing on the same element for a few seconds, and an
  * offline channel's page autoplays a past broadcast (finite duration, no channel) instead. `loading` also
- * accepts a stream whose duration is not known yet.
+ * accepts a stream whose duration is not known yet. A rewound stream qualifies as its channel's.
  */
 function liveVideo(doc: Document, channel: string, loading: boolean): HTMLVideoElement | null {
   const video = singlePlayerVideo(doc);
-  if (!video || !(video.duration === Infinity || (loading && Number.isNaN(video.duration)))) return null;
-  const player = twitchMediaPlayer(video);
-  return player && twitchLoadedChannel(player) === channel ? video : null;
+  if (!video) return null;
+  const duration = video.duration;
+  const pending = loading && Number.isNaN(duration);
+  if (duration === Infinity || pending) {
+    const player = twitchMediaPlayer(video);
+    if (player && twitchLoadedChannel(player) === channel) return video;
+  }
+  // Rewound (live rewind), the channel's own recording plays on the same element: finite, and no channel loaded.
+  return (Number.isFinite(duration) || pending) && twitchRewoundChannel(video) === channel ? video : null;
 }
 
 const liveChannel = (identity: string): string | null => identity.startsWith(LIVE) ? identity.slice(LIVE.length) : null;
