@@ -25,6 +25,7 @@ import { emptyPlaylistNav, type PlaylistNavState } from '../playlist-nav';
 import { requestOptionsPage } from '../protocol/options-page';
 import { enabledProviderSource } from '../providers/hook-sources';
 import { observeProviderMediaChanges, refreshProviderAfterElementReset } from '../providers/media-events';
+import { registeredHostVolume } from '../providers/runtime-registration';
 import { createServiceActions } from '../providers/service-actions';
 import { observeProviderClock, readProviderClock } from '../providers/timeline';
 import { autoTheaterAvailability } from '../providers/watch-playback';
@@ -106,7 +107,7 @@ export function createControls(
   const seekHostTime = (video: PlaybackSurface, time: number) => ctx.actions.seekHostTime(video, time);
   // Creates unified bottom player controls
   function createCustomControls(media: HTMLVideoElement | PlaybackSurface): void {
-    const video = coercePlaybackSurface(media);
+    const video = coercePlaybackSurface(media, registeredHostVolume);
     const native = nativeVideoOf(video);
     destroyCustomControls();
 

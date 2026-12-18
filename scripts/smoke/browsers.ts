@@ -16,6 +16,7 @@ import { assertFreshInstall, closeInstallSetup } from './first-run-setup';
 import { assertEmbeddedKeysAndFullscreen } from './frames';
 import { injectBundledPlayer, setFirefoxBackground, theaterEntered, timeScenario, extensionWorker, type ExtensionBackground, PLAYER_FIXTURE, IFRAME_FIXTURE, YOUTUBE_EMBED_FIXTURE, VOD_FIXTURE, fail, skipLocally, playwrightExecutable, requestedBrowsers, requireBuiltExtension, startFixtureServer, waitForPlayer, setBlacklist, useSyncQuota } from './helpers';
 import { assertNetflixProvider } from './netflix';
+import { assertPauseOtherTabs } from './pause-other-tabs';
 import { assertPinStorage } from './pin-storage';
 import { assertPatreonProvider, assertProviderScripts, assertIqiyiProvider, assertTwitchProvider, assertVimeoProvider, assertYoutubeProvider } from './providers';
 import { assertRedditProvider } from './reddit-provider';
@@ -126,6 +127,10 @@ async function smokeSharedChromium(origin: string, unpackedDir: string, scenario
       await assertSleepTimer(page, context, origin);
       return false;
     }
+    if (process.env.THEATER_SMOKE_PAUSE_TABS_ONLY === '1') {
+      await assertPauseOtherTabs(context, origin);
+      return false;
+    }
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await waitForPlayer(page);
     await assertInstalledStartup(page);
@@ -137,6 +142,8 @@ async function smokeSharedChromium(origin: string, unpackedDir: string, scenario
     await waitForPlayer(page);
     await assertSleepTimer(page, context, origin);
     console.log('smoke:chromium sleep timer across tabs passed');
+    await assertPauseOtherTabs(context, origin);
+    console.log('smoke:chromium pause other tabs passed');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForPlayer(page);
     if (process.env.THEATER_SMOKE_SHORTCUTS_ONLY !== '1') await assertPinStorage(page, context);
@@ -293,6 +300,10 @@ async function smokeFirefox(origin: string, unpackedDir: string, scenarios: Entr
       await assertSleepTimer(page, context, origin);
       return;
     }
+    if (process.env.THEATER_SMOKE_PAUSE_TABS_ONLY === '1') {
+      await assertPauseOtherTabs(context, origin);
+      return;
+    }
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await waitForPlayer(page);
     await assertInstalledStartup(page);
@@ -305,6 +316,8 @@ async function smokeFirefox(origin: string, unpackedDir: string, scenarios: Entr
     await waitForPlayer(page);
     await assertSleepTimer(page, context, origin);
     console.log('smoke:firefox sleep timer across tabs passed');
+    await assertPauseOtherTabs(context, origin);
+    console.log('smoke:firefox pause other tabs passed');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForPlayer(page);
     await assertAudioWorld(page, context);

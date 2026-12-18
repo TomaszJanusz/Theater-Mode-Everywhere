@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Amplifique o volume até 300% usando a Web Audio API. Um breve indicador de carregamento pode aparecer na primeira vez que você entrar no modo cinema com esta opção ativada."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Pausar outras abas"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Quando um vídeo ou áudio começa a tocar com som na aba que você está usando, o que está tocando com som nas suas outras abas e janelas é pausado, inclusive música, no modo cinema ou não, mesmo nos sites excluídos. Chamadas continuam. Sons que a página não toca por um elemento de vídeo ou áudio, como em alguns jogos, não são detectados. O que foi pausado continua pausado até você reproduzir de novo."
+  },
   "youtubeIntegrationTitle": {
     "message": "Integração com o YouTube"
   },

@@ -326,6 +326,12 @@ window.ytInitialPlayerResponse = { videoDetails: { videoId: 'abcdefghijk', title
 <video class="html5-main-video" muted style="width:640px;height:360px"></video></div></ytd-watch-flexy>
 <script>
 fetch('/fixture.webm').then(response => response.blob()).then(blob => { document.querySelector('video').src = URL.createObjectURL(blob); });
+// The volume API of YouTube's player (providers/youtube/volume-main.ts); only the page world can call it.
+window.ytVolume = { level: 60, muted: false };
+Object.assign(document.getElementById('movie_player'), {
+  getVolume: () => ytVolume.level, isMuted: () => ytVolume.muted,
+  setVolume: level => { ytVolume.level = level; }, mute: () => { ytVolume.muted = true; }, unMute: () => { ytVolume.muted = false; }
+});
 </script></body></html>`;
 
 /** YouTube loads per host: installed-extension evidence on intercepted host URLs, as for SOOP. */
@@ -356,6 +362,10 @@ export async function assertYoutubeProvider(page: Page, context: BrowserContext)
     assert.equal(await page.evaluate('window.hostKeys'), 0, 'early key capture beats the host listener');
     // Isolated adapter, MAIN probe and snapshot all come from YouTube's own scripts now.
     await page.locator('.theater-everywhere-title-hud').filter({ hasText: 'YouTube pilot video' }).first().waitFor({ state: 'attached' });
+    // The theater's volume is YouTube's: a step crosses from the isolated world to the player through the MAIN half.
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction('window.ytVolume.level === 65');
+    await page.locator('.theater-volume-slider[aria-valuetext="65%"]').waitFor({ state: 'attached' });
     // Leaving the watch route through YouTube's SPA events ends a session that began there.
     await page.evaluate(() => {
       history.pushState(null, '', '/feed/subscriptions');
@@ -396,7 +406,7 @@ export async function assertYoutubeProvider(page: Page, context: BrowserContext)
     await frame.waitForFunction(() => document.documentElement.hasAttribute('data-theater-everywhere-entry-shortcuts'));
     assert.equal(await frame.evaluate('window.earlyWrapped'), true, 'the embed frame registers YouTube');
     assert.equal(await page.evaluate('window.earlyWrapped'), false, 'the generic parent loads no YouTube script');
-    console.log(`smoke YouTube provider scripts: MAIN hooks before the first host script, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, SPA exit, RTE off/on, spoofed host, terminal dot, embed in a generic page passed (installed fixture)`);
+    console.log(`smoke YouTube provider scripts: MAIN hooks before the first host script, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, volume through YouTube's player, SPA exit, RTE off/on, spoofed host, terminal dot, embed in a generic page passed (installed fixture)`);
   } finally {
     await context.unroute(hosts, handler);
     await worker.evaluate(async saved => {
