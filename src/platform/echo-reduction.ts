@@ -22,8 +22,8 @@ export type EchoSupport = { load: EchoLoader; onUnavailable(): void };
 
 /**
  * Captures `fetch` and `addModule` at document_start, before page code could wrap them and read the
- * extension URLs, which in Firefox identify the profile. The bytes are fetched once per document,
- * and each context registers the module once.
+ * extension URLs, which in Firefox identify the profile. The bytes are fetched once per document.
+ * Each fresh processor adds the module again; the worklet's module map evaluates it once per context.
  */
 export function createEchoLoader(workletUrl: () => string | null): EchoLoader {
   const apply = Reflect.apply;
@@ -46,8 +46,9 @@ export function createEchoLoader(workletUrl: () => string | null): EchoLoader {
  * meanwhile starts with its fade-in once ready. A failure (a CSP without 'wasm-unsafe-eval', no
  * AudioWorklet, a revoked extension URL, a processor that throws) reports `onUnavailable` and leaves
  * the stage dry for good.
- * While off or idle, the worklet is stopped and released so neither browser keeps processing or
- * retains its WASM memory; turning it on or resuming playback creates a fresh processor.
+ * Off, or idle with no media left to play, the worklet is stopped and released, so neither browser
+ * keeps calling it or keeps its WASM memory; coming back starts a fresh processor. A pause keeps it:
+ * a suspended context does not call it, and the resume continues the sound it holds.
  */
 export function echoStage(ctx: BaseAudioContext, support: EchoSupport | undefined) {
   const entry = ctx.createGain();
@@ -107,10 +108,10 @@ export function echoStage(ctx: BaseAudioContext, support: EchoSupport | undefine
       if (level !== 'off') port.postMessage(level satisfies EchoCommand);
     }).catch(() => fail(run));
   };
-  const sync = (immediate = false) => {
+  const sync = () => {
     if (state === 3) return;
     if (idle || level === 'off') {
-      fade.setActive(false, immediate);
+      fade.setActive(false);
       if (state === 1) release();
       return;
     }
@@ -135,7 +136,7 @@ export function echoStage(ctx: BaseAudioContext, support: EchoSupport | undefine
     setIdle(next: boolean) {
       if (idle === next) return;
       idle = next;
-      sync(next);
+      sync();
     },
     // Safe to repeat, and after a failure.
     dispose() {

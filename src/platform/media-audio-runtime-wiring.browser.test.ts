@@ -259,7 +259,7 @@ for (const engine of testEngines()) {
       assert.equal(await page.locator('#first').getAttribute('data-theater-boost-ready'), null);
     });
 
-    it('releases the echo worklet while paused, ended, emptied or off and restores it on playback', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+    it('keeps the echo worklet through a pause and releases it when the media ends or empties, or echo is off', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
       const context = await shared.newContext(t);
       const page = await context.newPage();
       await openWatchPage(page);
@@ -315,67 +315,72 @@ for (const engine of testEngines()) {
         };
       });
 
-      // Paused media creates the graph on activation, but does not allocate an echo worklet while idle.
+      const lastSent = (index: number) => page.waitForFunction(
+        index => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[index]?.sent.at(-1) === 'light',
+        index);
+      const released = { last: null, closed: true, disconnected: true };
+      const kept = { last: 'light', closed: false, disconnected: false };
+
+      // Choosing echo while paused prepares worklet #1 on the suspended context.
       await page.evaluate(() => { document.querySelector<HTMLVideoElement>('#first')!.dataset.theaterEcho = 'light'; });
       await page.click('#gesture');
-      assert.deepEqual(await snapshot(), { loads: 0, contextState: 'suspended', nodes: [] });
+      await lastSent(0);
+      assert.deepEqual(await snapshot(), { loads: 1, contextState: 'suspended', nodes: [kept] });
 
-      // Playing loads worklet #1.
+      // Playing and pausing keep it: a suspended context does not call it, and the resume continues its sound.
       await page.evaluate(async () => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.muted = true;
         await video.play();
       });
-      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[0]?.sent.at(-1) === 'light');
-
-      // Pausing stops and closes worklet #1 immediately.
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'running');
       await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.pause());
       await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'suspended');
-      assert.deepEqual((await snapshot()).nodes[0], { last: null, closed: true, disconnected: true });
+      assert.deepEqual(await snapshot(), { loads: 1, contextState: 'suspended', nodes: [kept] });
 
-      // Playing resumes with a fresh worklet #2; ending playback releases it immediately.
+      // Playing to the end releases it.
       await page.evaluate(async () => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.loop = false;
         video.currentTime = Math.max(0, video.duration - 0.15);
         await video.play();
       });
-      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[1]?.sent.at(-1) === 'light');
       await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended && window.audioRuntimeProbe.contexts[0].state === 'suspended');
-      assert.deepEqual((await snapshot()).nodes[1], { last: null, closed: true, disconnected: true });
+      assert.deepEqual((await snapshot()).nodes, [released]);
 
-      // Replaying creates worklet #3; emptying the source (even with play() in flight) releases it.
+      // Replaying starts worklet #2; emptying the element for other media releases it.
       await page.evaluate(async () => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.currentTime = 0;
         await video.play();
       });
-      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[2]?.sent.at(-1) === 'light');
+      await lastSent(1);
       await page.evaluate(() => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.removeAttribute('src');
         video.load();
       });
-      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'suspended');
-      assert.deepEqual((await snapshot()).nodes[2], { last: null, closed: true, disconnected: true });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[1]?.closed === true);
+      assert.deepEqual((await snapshot()).nodes[1], released);
 
-      // Reloading and playing creates worklet #4; leaving theater (echo off) stops and closes it once faded out.
+      // The next media starts worklet #3; leaving theater (echo off) releases it once faded out.
       await page.evaluate(async media => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.src = media;
         video.loop = true;
         await video.play();
       }, MEDIA);
-      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[3]?.sent.at(-1) === 'light');
+      await lastSent(2);
       await page.evaluate(() => {
         const video = document.querySelector<HTMLVideoElement>('#first')!;
         video.dataset.theaterEcho = 'off';
         video.dispatchEvent(new CustomEvent('theater-everywhere-audio', { bubbles: true, composed: true }));
-        // Advance the mock audio clock past AUDIO_FADE_SECONDS so the crossfade timer finishes.
+        // Advance the controlled audio clock past AUDIO_FADE_SECONDS so the crossfade timer finishes.
         (window.audioRuntimeProbe.contexts[0] as unknown as { currentTime: number }).currentTime = 1;
       });
-      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[3]?.closed === true);
-      assert.deepEqual((await snapshot()).nodes[3], { last: null, closed: true, disconnected: true });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[2]?.closed === true);
+      assert.deepEqual((await snapshot()).nodes, [released, released, released]);
+      assert.equal((await snapshot()).loads, 3);
 
       await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.remove());
       await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'closed');

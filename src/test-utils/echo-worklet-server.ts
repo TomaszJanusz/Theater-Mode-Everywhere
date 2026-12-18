@@ -32,9 +32,10 @@ export const AWAIT_ECHO_WORKLET = `
 `;
 
 /**
- * Wraps the real worklet module with a lightweight AudioWorkletGlobalScope observer so browser tests
- * can assert processor teardown (`process()` returning `false`, WASM dropped) even after the stage
- * has closed the processor's own `MessagePort`.
+ * The real worklet module behind two observers: `__echoProbe` answers any message with what each echo
+ * processor did (calls, calls that returned `false`, stopped, whether it still holds its DSP), even after
+ * the stage closed the processor's own port; `__echoRecorder` keeps the frame, peak and largest step
+ * between samples of each quantum of its first input channel and hands them over on any message.
  */
 function probeWorkletSource(worklet: string): string {
   return `
@@ -44,18 +45,13 @@ function probeWorkletSource(worklet: string): string {
       class Probed extends Processor {
         constructor(...args) {
           super(...args);
-          this.__stat = { id: __echoStats.length + 1, processCalls: 0, returnedFalse: 0, outputMaxFirst6: [], ref: this };
+          this.__stat = { id: __echoStats.length + 1, processCalls: 0, returnedFalse: 0, ref: this };
           __echoStats.push(this.__stat);
         }
         process(inputs, outputs, parameters) {
           this.__stat.processCalls++;
           const keep = super.process(inputs, outputs, parameters);
           if (!keep) this.__stat.returnedFalse++;
-          if (this.__stat.outputMaxFirst6.length < 6 && outputs[0]?.[0]) {
-            let peak = 0;
-            for (let i = 0; i < outputs[0][0].length; i++) peak = Math.max(peak, Math.abs(outputs[0][0][i]));
-            this.__stat.outputMaxFirst6.push(peak);
-          }
           return keep;
         }
       }
@@ -75,6 +71,27 @@ function probeWorkletSource(worklet: string): string {
       process() { return true; }
     }
     __origRegister('__echoProbe', EchoProbe);
+    const __silence = new Float32Array(128);
+    class EchoRecorder extends AudioWorkletProcessor {
+      constructor() {
+        super();
+        this.quanta = [];
+        this.last = 0;
+        this.port.onmessage = () => this.port.postMessage(this.quanta.splice(0));
+      }
+      process(inputs) {
+        const channel = inputs[0]?.[0] ?? __silence;
+        let peak = 0, step = 0;
+        for (let i = 0; i < channel.length; i++) {
+          peak = Math.max(peak, Math.abs(channel[i]));
+          step = Math.max(step, Math.abs(channel[i] - this.last));
+          this.last = channel[i];
+        }
+        this.quanta.push([currentFrame, peak, step]);
+        return true;
+      }
+    }
+    __origRegister('__echoRecorder', EchoRecorder);
     ${worklet}
   `;
 }

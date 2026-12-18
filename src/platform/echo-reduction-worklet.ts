@@ -9,7 +9,6 @@ import { ECHO_PROCESSOR, type EchoCommand } from './echo-reduction';
 import { ECHO_PRESETS, type EchoLevel } from './echo-reduction-presets';
 
 declare const sampleRate: number;
-declare const currentFrame: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
@@ -18,7 +17,6 @@ declare function registerProcessor(name: string, processor: new () => AudioWorkl
 type Dsp = {
   memory: WebAssembly.Memory;
   configure(rt60: number, overSubtraction: number, floorDb: number, gap: number, rate: number): void;
-  reset(): void;
   process(): void;
   inputBuffer(channel: number): number;
   outputBuffer(channel: number): number;
@@ -26,14 +24,15 @@ type Dsp = {
 
 const QUANTUM = 128;
 
+/**
+ * One processor serves one unbroken run of audio: the stage stops it whenever it disconnects it, and
+ * starts a fresh one, so it never holds audio from before a break.
+ */
 class EchoReductionProcessor extends AudioWorkletProcessor {
   private dsp: Dsp | null = null;
   private buffers: Float32Array[] = [];
   private level: EchoLevel | null = null;
-  private idle = true;
   private stopped = false;
-  // The frame the next quantum starts at while this node renders without a break.
-  private next = -1;
 
   constructor() {
     super();
@@ -84,20 +83,10 @@ class EchoReductionProcessor extends AudioWorkletProcessor {
     if (this.stopped) return false;
     const input = inputs[0];
     const output = outputs[0];
-    // A disconnected node is not always called with an empty input: Chromium stops calling it at all.
-    // A gap in the frame count is the same pause.
-    if (currentFrame !== this.next) this.idle = true;
-    this.next = currentFrame + QUANTUM;
-    // No input means the stage is off and disconnected; outputs stay silent.
-    if (!input?.length || !output?.length) {
-      this.idle = true;
-      return true;
-    }
+    // No input until the stage connects it; outputs stay silent.
+    if (!input?.length || !output?.length) return true;
     const dsp = this.dsp;
     if (!dsp || !this.level || input[0].length !== QUANTUM) return true;
-    // Coming back on must not replay the tail of audio from before it was turned off.
-    if (this.idle) dsp.reset();
-    this.idle = false;
     const [inL, inR, outL, outR] = this.buffers;
     inL.set(input[0]);
     inR.set(input[1] ?? input[0]);

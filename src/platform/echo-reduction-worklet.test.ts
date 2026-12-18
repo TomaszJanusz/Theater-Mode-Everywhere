@@ -17,10 +17,9 @@ type Processor = {
   port: Port;
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
 };
-/** What an AudioWorkletGlobalScope gives the module: the processor base, the registry, the rate and the clock. */
+/** What an AudioWorkletGlobalScope gives the module: the processor base, the registry and the rate. */
 type Scope = {
   sampleRate: number;
-  currentFrame: number;
   AudioWorkletProcessor: unknown;
   registerProcessor(name: string, processor: new () => Processor): void;
 };
@@ -32,7 +31,6 @@ describe('echo reduction worklet', () => {
 
   before(async () => {
     scope.sampleRate = RATE;
-    scope.currentFrame = 0;
     scope.AudioWorkletProcessor = class {
       port: Port = {
         onmessage: null,
@@ -56,12 +54,10 @@ describe('echo reduction worklet', () => {
     assert.equal(await ready, true, 'the DSP compiles');
     processor.port.onmessage?.({ data: 'strong' });
     let phase = 0;
-    /** `connected: false` is how Firefox calls a disconnected node; Chromium does not call it at all. */
-    const render = (amplitude: number, connected = true): Float32Array => {
+    const render = (amplitude: number): Float32Array => {
       const input = Float32Array.from({ length: QUANTUM }, () => amplitude * Math.sin(phase += 2 * Math.PI * 440 / RATE));
       const output = [new Float32Array(QUANTUM), new Float32Array(QUANTUM)];
-      processor.process(connected ? [[input, input]] : [[]], [output]);
-      scope.currentFrame += QUANTUM;
+      processor.process([[input, input]], [output]);
       return output[0];
     };
     return { processor, render };
@@ -72,24 +68,6 @@ describe('echo reduction worklet', () => {
     const { render } = await start();
     const out = Array.from({ length: 64 }, () => render(0.5));
     assert.ok(loudest(out.slice(16)) > 0.1, 'a tone comes out');
-  });
-
-  it('does not replay audio from before a pause in which it was not called', async () => {
-    // Turning the effect off disconnects the node. Chromium then stops calling `process`, so the node
-    // never sees an empty input; turned on again during silence it played what it still held from before.
-    const { render } = await start();
-    for (let i = 0; i < 64; i++) render(0.5);
-    scope.currentFrame += RATE;
-    const after = Array.from({ length: 16 }, () => render(0));
-    assert.equal(loudest(after), 0, 'silence in, silence out');
-  });
-
-  it('does not replay audio from before a pause in which it was called without input', async () => {
-    const { render } = await start();
-    for (let i = 0; i < 64; i++) render(0.5);
-    for (let i = 0; i < 8; i++) render(0, false);
-    const after = Array.from({ length: 16 }, () => render(0));
-    assert.equal(loudest(after), 0, 'silence in, silence out');
   });
 
   it('returns false, closes its port and ignores late work once stopped', async () => {

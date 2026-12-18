@@ -170,9 +170,10 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
           video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
         }
       });
-      const isPlaying = () => !video.paused && !video.ended && video.readyState > 0;
+      // Ended, or emptied for the next media: nothing is left for the effects to hold on to.
+      const isIdle = () => video.ended || !video.readyState;
       const gain = context.createGain();
-      chain.setIdle(!isPlaying());
+      chain.setIdle(isIdle());
       chain.apply(settings);
       gain.gain.value = boost;
       chain.output.connect(gain).connect(context.destination);
@@ -182,14 +183,14 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
         video, context, chain, source, gain, settings, boost, disposed: false,
         lifecycle: createPlaybackReconciler({
           context,
-          isPlaying,
+          isPlaying: () => !video.paused && !video.ended,
           isAttached: () => inDocument(video),
           onDetached: () => { retire(graph); refreshObservation(); },
           onError: error => console.error('[Theater Everywhere Main World] Web Audio state failed:', error)
         }),
         playbackChanged: () => {
           graph.lifecycle.reconcile();
-          if (!graph.disposed) graph.chain.setIdle(!isPlaying());
+          if (!graph.disposed) graph.chain.setIdle(isIdle());
         }
       };
       graphs.set(video, graph);

@@ -50,15 +50,19 @@ export function createAudioCrossfade(ctx: BaseAudioContext, effect: Stage, timer
     }
     if (!active) detach();
   };
+  /**
+   * Audio time stands still while the context is not running. A fade to dry settles there at once, so
+   * the effect can be let go; a fade to the effect keeps its hold and ramp, which play out when the
+   * context runs again. Settling it would start the effect before it answers: a gap after the resume.
+   */
   const check = () => {
     timer = undefined;
     if (disposed) return;
     const remaining = start + AUDIO_FADE_SECONDS - ctx.currentTime;
-    // Audio time stops on suspend. No audible transition needs to finish there.
-    if (ctx.state !== 'running' || remaining <= 0) finish();
-    else timer = timers.set(check, Math.max(1, remaining * 1000));
+    if (remaining <= 0 || (ctx.state !== 'running' && !active)) finish();
+    else if (ctx.state === 'running') timer = timers.set(check, Math.max(1, remaining * 1000));
   };
-  const stateChanged = () => { if (ctx.state !== 'running') finish(); };
+  const stateChanged = () => { cancel(); check(); };
   ctx.addEventListener('statechange', stateChanged);
 
   return {
@@ -83,14 +87,15 @@ export function createAudioCrossfade(ctx: BaseAudioContext, effect: Stage, timer
         warm = now + (effect.latency ?? 0);
       }
       start = next ? Math.max(now, warm) : now;
-      if (immediate || ctx.state !== 'running') return finish();
+      // Before the context has rendered anything, no sound precedes the effect's start-up silence.
+      if (immediate || (ctx.state !== 'running' && (!next || !now))) return finish();
       for (const [param, value, end] of [[wet.gain, current, target], [dry.gain, 1 - current, 1 - target]] as const) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(value, now);
         if (start > now) param.setValueAtTime(value, start);
         param.linearRampToValueAtTime(end, start + AUDIO_FADE_SECONDS);
       }
-      timer = timers.set(check, (start - now + AUDIO_FADE_SECONDS) * 1000);
+      check();
     },
     dispose() {
       if (disposed) return;

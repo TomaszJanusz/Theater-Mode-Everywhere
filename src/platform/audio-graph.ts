@@ -63,6 +63,7 @@ export type AudioChain = {
   readonly input: AudioNode;
   readonly output: AudioNode;
   apply(settings: AudioSettings): void;
+  /** The media has nothing left to play (ended, or emptied for the next one); a pause is not idle. */
   setIdle(idle: boolean): void;
   dispose(): void;
 };

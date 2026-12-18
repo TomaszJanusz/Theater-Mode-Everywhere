@@ -108,9 +108,10 @@ for the right reason:
   [`audio-routing.md`](audio-routing.md); `media-audio-runtime-wiring.browser.test.ts` drives the real
   runtime against a controlled `AudioContext` stand-in for events, observers,
   activation and iframes). None needs an audio server.
-- **Native** (`media-audio-runtime.browser.test.ts`, at most three cases per engine):
-  real playback, pause, reload, reparenting and removal on a real context, and the
-  spectrum of the stereo tone fixture. These launch with the autoplay policy relaxed
+- **Native** (`media-audio-runtime.browser.test.ts`, at most four cases per engine):
+  real playback, pause, reload, reparenting and removal on a real context, the
+  spectrum of the stereo tone fixture, and echo reduction recorded across real pauses
+  and a replay, judged against the element's own sound. These launch with the autoplay policy relaxed
   (`nativeAudioLaunchOptions`), so a context follows playback and not the browser's
   gesture rules; the runtime's policy gate is covered by the tiers above. The tone case
   puts an `AnalyserNode` after the runtime's last node and compares band levels within

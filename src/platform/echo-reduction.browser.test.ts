@@ -95,55 +95,60 @@ const render = (page: Page, echo: 'off' | 'light' | 'strong', seconds = 4) =>
 type Entry = { unavailable: boolean; created: number; on: number; lowest: number; step: number };
 
 /**
- * A steady level through the echo stage alone, which is turned off (releasing its first worklet)
- * and, at 0.5 s, on again (compiling a fresh worklet) while the context renders. Reports the lowest
- * output and the largest step between two samples in the 60 ms after the recreated worklet connects.
- * Without an echo to remove, the DSP passes the level for longer than that.
+ * A steady level through the echo stage alone. At 0.2 s, on a suspended context, the stage is turned off
+ * or goes idle, which releases its worklet; at 0.5 s, still suspended, it is turned on again or leaves
+ * idle, and the context resumes only once the fresh worklet has answered: the order of a resume in real
+ * Chromium, where the worklet answers in about a millisecond and the context still reads 'suspended'.
+ * Reports the lowest output and the largest step between two samples in the 60 ms after 0.5 s. Without
+ * an echo to remove, the DSP passes the level for longer than that.
  */
-const ENTER = `(async ({ origin }) => {
+const ENTER = `(async ({ origin, mode }) => {
   const rate = 48000, n = rate;
   const ctx = new OfflineAudioContext(2, n, rate);
   const buffer = ctx.createBuffer(2, n, rate);
   for (let ch = 0; ch < 2; ch++) buffer.getChannelData(ch).fill(0.4);
   const source = ctx.createBufferSource();
   source.buffer = buffer;
-  let on = 0, created = 0, answered;
-  const answer = new Promise(resolve => { answered = resolve; });
+  // Resolves one task after each worklet's answer, once the stage's own handler has connected it.
+  const answers = [0, 1].map(() => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; });
+  let created = 0;
   const NativeWorkletNode = AudioWorkletNode;
-  const restoreWorkletNode = () => { window.AudioWorkletNode = NativeWorkletNode; };
   window.AudioWorkletNode = class extends NativeWorkletNode {
     constructor(...args) {
       super(...args);
-      const index = ++created;
+      const answer = answers[created++];
       this.port.addEventListener('message', () => {
-        if (index === 1) {
-          const next = new MessageChannel();
-          next.port1.onmessage = () => answered();
-          next.port2.postMessage(0);
-        } else if (index === 2) {
-          // Resume before the stage's own listener runs in this dispatch, so the recreated
-          // worklet connects and fades in against a running context.
-          void ctx.resume();
-          on = Math.round(ctx.currentTime * rate);
-        }
+        const next = new MessageChannel();
+        next.port1.onmessage = () => answer?.resolve();
+        next.port2.postMessage(0);
       });
     }
   };
   let unavailable = false;
   const stage = EchoChain.echoStage(ctx, {
     load: EchoChain.createEchoLoader(() => origin + '/echo-reduction.js'),
-    onUnavailable: () => { unavailable = true; answered(); }
+    onUnavailable: () => { unavailable = true; answers.forEach(answer => answer.resolve()); }
   });
   source.connect(stage.input);
   stage.output.connect(ctx.destination);
   stage.set('strong');
   source.start();
-  await answer;
-  void ctx.suspend(0.2).then(() => { stage.set('off'); void ctx.resume(); });
-  // Stay suspended while the fresh worklet compiles; the listener above resumes right before it connects.
-  void ctx.suspend(0.5).then(() => { stage.set('strong'); });
+  await answers[0].promise;
+  void ctx.suspend(0.2).then(() => {
+    if (mode === 'idle') stage.setIdle(true);
+    else stage.set('off');
+    void ctx.resume();
+  });
+  let on = 0;
+  void ctx.suspend(0.5).then(async () => {
+    on = Math.round(ctx.currentTime * rate);
+    if (mode === 'idle') stage.setIdle(false);
+    else stage.set('strong');
+    await answers[1].promise;
+    void ctx.resume();
+  });
   const out = (await ctx.startRendering()).getChannelData(0);
-  restoreWorkletNode();
+  window.AudioWorkletNode = NativeWorkletNode;
   stage.dispose();
   let lowest = Infinity, step = 0;
   for (let i = on; i < on + 0.06 * rate; i++) {
@@ -231,16 +236,17 @@ describe('echo reduction in the audio chain', () => {
     });
 
     // Firefox has no OfflineAudioContext.suspend, so nothing can change while it renders offline.
-    if (engine === 'chromium') it(`${engine}: comes on during sound without a dip or a jump`, async (test) => {
+    if (engine === 'chromium') it(`${engine}: comes on, and back after idle, during sound without a dip or a jump`, async (test) => {
       const page = await open(test, engine);
-      const entry = await page.evaluate(`${ENTER}(${JSON.stringify({ origin: server.origin() })})`) as Entry;
-      assert.equal(entry.unavailable, false);
-      assert.equal(entry.created, 2, 'turning off released the first worklet and turning on created a fresh one');
-      assert.ok(Math.abs(entry.on - 0.5 * 48000) <= 128, `the recreated worklet faded in at 0.5 s (frame ${entry.on})`);
-      // Fading to the worklet before its 896 samples of latency had passed took the level from 0.4 to 0.15
-      // and let it jump back in one sample.
-      assert.ok(entry.lowest > 0.39, `the level holds while the stage fades in (lowest ${entry.lowest.toFixed(3)} of 0.4)`);
-      assert.ok(entry.step < 0.01, `and nothing jumps (largest step ${entry.step.toFixed(4)})`);
+      for (const mode of ['off', 'idle'] as const) {
+        const entry = await page.evaluate(`${ENTER}(${JSON.stringify({ origin: server.origin(), mode })})`) as Entry;
+        assert.equal(entry.unavailable, false);
+        assert.equal(entry.created, 2, `${mode}: the stage let its first worklet go and started a fresh one`);
+        // Settling the fade on the suspended context started the fresh worklet at once: its 896 samples of
+        // start-up silence took the level to 0. Fading before they had passed took it to 0.15 and let it jump back.
+        assert.ok(entry.lowest > 0.39, `${mode}: the level holds while the stage fades in (lowest ${entry.lowest.toFixed(3)} of 0.4)`);
+        assert.ok(entry.step < 0.01, `${mode}: and nothing jumps (largest step ${entry.step.toFixed(4)})`);
+      }
     });
 
     it(`${engine}: reports echo reduction unavailable where the page CSP forbids WebAssembly`, async (test) => {

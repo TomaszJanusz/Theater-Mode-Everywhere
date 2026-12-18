@@ -182,9 +182,9 @@ describe('echo reduction stage', () => {
     compiling.stage.dispose();
   });
 
-  it('releases the worklet immediately while idle and restores a fresh one when playback resumes', async () => {
+  it('lets the worklet go once the media is idle and starts a fresh one when it plays again', async () => {
     const { loader, resolve } = deferred();
-    const { stage, reaches, audible } = setup(loader, 'running');
+    const { stage, ctx, reaches, audible } = setup(loader, 'running');
     stage.setIdle(true);
     stage.set('light');
     assert.equal(loader.calls, 0, 'idle media loads no worklet');
@@ -197,14 +197,17 @@ describe('echo reduction stage', () => {
     first.reply(true);
     assert.equal(reaches(first), true);
 
-    // Pausing or ending playback detaches and stops immediately, even before the context suspends.
+    // The end of the media fades out like turning off; the suspend that follows settles it and lets it go.
     stage.setIdle(true);
+    assert.equal(first.closed, false, 'still fading out');
+    ctx.state = 'suspended';
+    ctx.dispatchEvent(new Event('statechange'));
     assert.equal(first.sent.at(-1), null);
     assert.equal(first.closed, true);
     assert.equal(reaches(first), false);
     assert.equal(audible(), true, 'the dry path stays open');
 
-    // Resuming loads a fresh processor with the chosen level.
+    // A replay or the next media loads a fresh processor with the chosen level, even on the suspended context.
     stage.setIdle(false);
     assert.equal(loader.calls, 2);
     resolve();
@@ -216,6 +219,7 @@ describe('echo reduction stage', () => {
 
     // Going idle while a load is in flight cancels it.
     stage.setIdle(true);
+    assert.equal(second.closed, true, 'settled at once on the suspended context');
     stage.setIdle(false);
     stage.setIdle(true);
     resolve();
