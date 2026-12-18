@@ -94,7 +94,7 @@ function pictureInPictureEnabled(): boolean {
 
 export function nativePlaybackSurface(video: HTMLVideoElement, hostVolume?: HostVolumeLookup): PlaybackSurface {
   const boosted = video as HTMLVideoElement & BoostFields;
-  const audio = hostVolume?.(video) ?? video;
+  const audio = (hostVolume && hostVolume(video)) || video;
   const canPip = typeof video.requestPictureInPicture === 'function' && pictureInPictureEnabled();
   const listeners = video.addEventListener?.bind(video);
   const remove = video.removeEventListener?.bind(video);
