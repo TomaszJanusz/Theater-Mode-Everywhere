@@ -5,8 +5,9 @@ import { describe, it, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Frame, Page, Route } from 'playwright';
 
 import type { ChatState } from '../chat';
+import { createSettingUpdateQueue, readSettingUpdate } from '../core/setting-updates';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
-import { PROVIDER_ENTRIES, bundleModules, playerStylesheets } from '../test-utils/player-boot';
+import { PROVIDER_ENTRIES, SERVE_SETTING_UPDATES, bundleModules, playerStylesheets } from '../test-utils/player-boot';
 import type { sharedTestBrowser } from '../test-utils/test-browser';
 import { skipUnlessEngine, testEngines } from '../test-utils/test-engines';
 
@@ -25,7 +26,8 @@ const BUNDLE = bundleModules([
   "export { bootstrapPlayerRuntime } from './ui/player-runtime';",
   "export { setPlayerUiCss } from './ui/root';",
   "export { installMainWorldRuntime } from './platform/main-world-runtime';",
-  "export { nativeChatState } from './ui/chat';"
+  "export { nativeChatState } from './ui/chat';",
+  SERVE_SETTING_UPDATES
 ], 'NativeChatTest');
 
 const YOUTUBE_WATCH = 'https://www.youtube.com/watch?v=abcdefghijk';
@@ -393,13 +395,13 @@ async function installRoutes(page: Page, documents: { youtube?: string; twitch?:
   });
 }
 
-async function installStorage(page: Page, seed: Record<string, unknown> = {}, navigationStorageKey?: string): Promise<{ read(): Record<string, unknown> }> {
+async function installStorage(page: Page, seed: Record<string, unknown> = {}): Promise<{ read(): Record<string, unknown> }> {
   let storage: Record<string, unknown> = { keepControlsVisible: true, ...seed };
   await page.exposeFunction('__tmeStorageGet', () => storage);
   await page.exposeFunction('__tmeStorageSet', (patch: Record<string, unknown>) => {
     storage = { ...storage, ...patch };
   });
-  const initializeStorage = (navigationStorageKey?: string) => {
+  const initializeStorage = () => {
     const chromeMock = {
       storage: {
         sync: {
@@ -414,24 +416,17 @@ async function installStorage(page: Page, seed: Record<string, unknown> = {}, na
       }
     };
     Object.defineProperty(window, 'chrome', { configurable: true, writable: true, value: chromeMock });
-    if (navigationStorageKey) {
-      // Model dispatch to extension storage during pagehide without relying on
-      // Playwright bindings, which can be discarded with the unloading document.
-      const storage = chromeMock.storage.sync;
-      const get = storage.get;
-      storage.get = async () => ({ ...await get(), ...JSON.parse(localStorage.getItem(navigationStorageKey) || '{}') });
-    }
   };
   // tsx gives serialized nested functions a naming helper. Install the helper,
   // mock, and optional reload wrapper in order within one script in every frame.
-  await page.addInitScript(`window.__name = target => target; (${initializeStorage.toString()})(${JSON.stringify(navigationStorageKey) ?? 'undefined'});`);
+  await page.addInitScript(`window.__name = target => target; (${initializeStorage.toString()})();`);
   return { read: () => storage };
 }
 
 async function boot(page: Page): Promise<void> {
   await page.addStyleTag({ content: PAGE_CSS });
   await page.addScriptTag({ content: BUNDLE });
-  await page.evaluate(`NativeChatTest.installMainWorldRuntime(); NativeChatTest.setPlayerUiCss(${JSON.stringify(UI_CSS)}); NativeChatTest.bootstrapPlayerRuntime();`);
+  await page.evaluate(`NativeChatTest.serveSettingUpdates(); NativeChatTest.installMainWorldRuntime(); NativeChatTest.setPlayerUiCss(${JSON.stringify(UI_CSS)}); NativeChatTest.bootstrapPlayerRuntime();`);
   await page.waitForFunction(() => {
     const video = document.querySelector('video');
     return video instanceof HTMLVideoElement && video.readyState >= 1 && video.videoWidth > 0;
@@ -554,13 +549,13 @@ function pagesOf(shared: ReturnType<typeof sharedTestBrowser>, t: TestContext): 
   return { newPage: async options => (await shared.newContext(t, options)).newPage() };
 }
 
-async function openPage(browser: { newPage(options: { viewport: { width: number; height: number } }): Promise<Page> }, target: { url: string; youtube?: string; twitch?: string }, viewport: { width: number; height: number }, seed: Record<string, unknown> = {}, navigationStorageKey?: string): Promise<{ page: Page; read(): Record<string, unknown> }> {
+async function openPage(browser: { newPage(options: { viewport: { width: number; height: number } }): Promise<Page> }, target: { url: string; youtube?: string; twitch?: string }, viewport: { width: number; height: number }, seed: Record<string, unknown> = {}): Promise<{ page: Page; read(): Record<string, unknown> }> {
   const page = await browser.newPage({ viewport });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   (page as Page & { __errors?: string[] }).__errors = errors;
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const storage = await installStorage(page, seed, navigationStorageKey);
+  const storage = await installStorage(page, seed);
   await installRoutes(page, { youtube: target.youtube, twitch: target.twitch });
   await page.goto(target.url, { waitUntil: 'load' });
   return { page, read: storage.read };
@@ -1702,18 +1697,17 @@ describe('native chat browser session', () => {
         const { page, read } = await openPage(browser, {
           url: provider === 'youtube' ? YOUTUBE_WATCH : TWITCH_CHANNEL,
           youtube: youtubeDocument('visible'), twitch: twitchDocument()
-        }, { width: 1280, height: 800 }, seed, 'tme-navigation-storage');
+        }, { width: 1280, height: 800 }, seed);
         await boot(page);
         const mutate = () => page.evaluate(ending => {
           const root = document.getElementById('theater-everywhere-ui')!.shadowRoot!;
-          const chrome = (window as unknown as { chrome: { storage: { sync: { set(data: Record<string, unknown>): Promise<void> } } } }).chrome;
-          const writes: Record<string, unknown>[] = [];
-          (window as unknown as { chatWrites: unknown[] }).chatWrites = writes;
-          const save = chrome.storage.sync.set;
-          chrome.storage.sync.set = data => {
-            writes.push(structuredClone(data));
-            localStorage.setItem('tme-navigation-storage', JSON.stringify(data));
-            return save(data);
+          const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
+          const send = runtime.sendMessage;
+          // What leaves for the background, kept across the reload: an unloading page cannot wait for an answer.
+          localStorage.removeItem('tme-sent');
+          runtime.sendMessage = message => {
+            localStorage.setItem('tme-sent', JSON.stringify([...JSON.parse(localStorage.getItem('tme-sent') || '[]'), message]));
+            return send(message);
           };
           const separator = root.querySelector<HTMLElement>('.theater-chat-separator')!;
           separator.focus();
@@ -1722,24 +1716,26 @@ describe('native chat browser session', () => {
           theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
           root.querySelector<HTMLButtonElement>('.theater-chat-toggle')!.click();
           // All changes happen in one task, before the debounce can expire.
-          const pendingWrites = writes.length;
+          const pendingMessages = localStorage.getItem('tme-sent');
           if (ending === 'exit') root.querySelector<HTMLButtonElement>('.close-btn')!.click();
           else window.location.reload();
-          return { pendingWrites };
+          return { pendingMessages };
         }, ending);
         const result = ending === 'reload'
           ? (await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), mutate()]))[1]
           : await mutate();
-        assert.equal(result.pendingWrites, 0, provider + ' should debounce ordinary changes');
-        if (ending === 'exit') {
-          // Exit saves through a fresh read of storage, so the write lands just after it.
-          await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
-          assert.deepEqual(await page.evaluate(() => (window as unknown as { chatWrites: unknown[] }).chatWrites), [{ nativeChatPreferences: {
-            [provider]: { visible: false, width: 440, theme: 'dark' }
-          } }], provider + ' should flush once on exit');
+        assert.equal(result.pendingMessages, null, provider + ' should debounce ordinary changes');
+        const sent = await page.evaluate(() => JSON.parse(localStorage.getItem('tme-sent') || '[]') as Array<{ update: unknown }>);
+        const saved = { visible: false, width: 440, theme: 'dark' };
+        assert.deepEqual(sent, [{ action: 'update-setting', update: {
+          key: 'nativeChatPreferences', provider, changes: saved, shown: saved
+        } }], provider + ' should send one update, sent at once on ' + ending);
+        // The background receives a message from an unloading page; the fixture's stand-in went with the page.
+        if (ending === 'reload') {
+          await createSettingUpdateQueue({ read: async key => read()[key], write: async (key, value) => { read()[key] = value; } })
+            .apply(readSettingUpdate(sent[0].update)!);
         }
-        const durable = await page.evaluate(() => JSON.parse(localStorage.getItem('tme-navigation-storage') || '{}'));
-        assert.deepEqual(durable.nativeChatPreferences?.[provider], { visible: false, width: 440, theme: 'dark' });
+        await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
         await page.reload({ waitUntil: 'load' });
         await boot(page);
         const state = await page.evaluate(() => window.NativeChatTest.nativeChatState());

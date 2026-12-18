@@ -1677,9 +1677,6 @@
     }
   },
   "src/ui/chat.ts": {
-    "local/max-symbol-name-length": {
-      "count": 1
-    },
     "max-params": {
       "count": 1
     }

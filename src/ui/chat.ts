@@ -8,14 +8,14 @@ import {
   normalizeChatTheme
 } from '../chat';
 import {
-  mergeChatPreferences,
+  CHAT_PREFERENCES_KEY,
   readChatPreferences,
   type ChatPreferenceChanges,
   type ChatPreferences
 } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
+import { sendSettingUpdate } from '../core/setting-updates';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
-import { updateStoredSetting } from '../stored-setting';
 
 import { createChatSeparator } from './chat-separator';
 import { queryPlayerUi } from './root';
@@ -23,17 +23,10 @@ import type { PlayerChromeContext } from './runtime-context';
 import { shortcutAriaKeyshortcuts, shortcutMarkup } from './shortcut-display';
 import { shortcutDisplayEnv } from './shortcuts';
 
-export const CHAT_PREFERENCES_STORAGE_KEY = 'nativeChatPreferences';
-
-/** What this page shows per provider: the saved preferences with its unsaved changes on top. Updated in place. */
-const preferences: ChatPreferences = {};
-/** Fields this page changed and has not saved yet; a value saved elsewhere never replaces them. */
+let preferences: ChatPreferences = {};
+/** Fields this page changed and has not saved yet. */
 let unsaved: ChatPreferenceChanges = {};
-/** The stored map as this page last saw or saved it, for a save that cannot wait for a read. */
-let lastStored: unknown;
 let controller: ChatController | null = null;
-/** Whether the viewer is dragging the chat width, from the mounted separator. */
-let draggingWidth = () => false;
 const subscribers = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -41,22 +34,22 @@ function notify(): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-function flushPersist(event?: Event): void {
+function flushPersist(): void {
   if (persistTimer === undefined) return;
   clearTimeout(persistTimer);
   persistTimer = undefined;
   window.removeEventListener('pagehide', flushPersist);
-  const changes = unsaved;
-  const shown = { ...preferences };
+  const pending = unsaved;
   unsaved = {};
-  const merge = (stored: unknown) => mergeChatPreferences(stored, changes, shown);
-  // What storage holds once this save lands, so a save while the page is hidden keeps one still in flight.
-  lastStored = merge(lastStored);
-  try {
-    // A hidden page may never see a read come back (`event` is its pagehide): it saves the map as it last saw it.
-    if (event) void chrome.storage.sync.set({ [CHAT_PREFERENCES_STORAGE_KEY]: lastStored }).catch(() => {});
-    else void updateStoredSetting(CHAT_PREFERENCES_STORAGE_KEY, merge).catch(() => {});
-  } catch { /* Native chat remains usable when extension storage is unavailable. */ }
+  // Only the changed fields: this page's other values may be older than storage.
+  for (const provider of MEDIA_PROVIDER_IDS) {
+    const changes = pending[provider];
+    const shown = preferences[provider];
+    if (!changes || !shown) continue;
+    // A failed save is retried with the next change; native chat stays usable without extension storage.
+    sendSettingUpdate({ key: CHAT_PREFERENCES_KEY, provider, changes, shown })
+      .catch(() => { unsaved[provider] = { ...changes, ...unsaved[provider] }; });
+  }
 }
 
 function schedulePersist(): void {
@@ -75,30 +68,9 @@ function displayedTheme(state: ChatState | null): ChatTheme {
   return provider ? storedTheme(provider) : 'native';
 }
 
-/**
- * Takes the saved preferences, read at load or changed by another page: later chat sessions start from them,
- * and the open one takes their width and theme, except fields this page changed and has not saved yet.
- */
 export function hydrateChatPreferences(value: unknown): void {
-  lastStored = value;
-  const saved = readChatPreferences(value);
-  const dragged = draggingWidth() ? controller?.state.surface?.provider : undefined;
-  for (const provider of MEDIA_PROVIDER_IDS) {
-    const shown = preferences[provider];
-    if (provider === dragged && shown) {
-      // A drag can outlast the save delay: the width under the pointer is newer than one saved meanwhile.
-      unsaved[provider] = { ...unsaved[provider], width: shown.width };
-      schedulePersist();
-    }
-    const entry = saved[provider];
-    const own = unsaved[provider];
-    if (!entry) {
-      if (!own) delete preferences[provider];
-      continue;
-    }
-    const preference = preferences[provider] = { ...entry, ...own };
-    controller?.adoptPreference(provider, preference);
-  }
+  if (!value || typeof value !== 'object') return;
+  preferences = readChatPreferences(value);
 }
 
 export function nativeChatState(): ChatState | null {
@@ -174,11 +146,7 @@ export function mountNativeChatControls(
     setWidth: width => controller?.setWidth(width)
   });
   ctx.mountPlayerUi(separator.element);
-  draggingWidth = separator.dragging;
-  scope.add(() => {
-    separator.element.remove();
-    if (draggingWidth === separator.dragging) draggingWidth = () => false;
-  });
+  scope.add(() => separator.element.remove());
   // The player UI's idle state, as the header HUD follows it: the separator fades with the bar.
   const syncChromeVisibility = () => separator.setChromeVisible(ctx.ui().toolbarVisible);
   scope.add(ctx.uiStore.subscribe(syncChromeVisibility));

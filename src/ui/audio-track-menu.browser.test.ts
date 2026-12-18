@@ -4,11 +4,12 @@ import { describe, it, type TestContext } from 'node:test';
 import type { Page } from 'playwright';
 
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
-import { bootPlayer, enterTheater } from '../test-utils/player-boot';
+import { SERVE_SETTING_UPDATES, bootPlayer, bundlePlayer, enterTheater } from '../test-utils/player-boot';
 import { testEngines } from '../test-utils/test-engines';
 import { canvasVideoFixture, serveFixture } from '../test-utils/video-fixtures';
 
 const browsers = sharedEngineBrowsers();
+const BUNDLE = bundlePlayer([SERVE_SETTING_UPDATES]);
 const HOST = 'player-boot.test';
 
 /**
@@ -63,7 +64,8 @@ async function open(test: TestContext, engine: 'chromium' | 'firefox', settings:
     const video = document.querySelector('video')!;
     Object.defineProperty(video, 'played', { value: { length: watched > 0 ? 1 : 0, start: () => 0, end: () => watched } });
   }, watchedSeconds);
-  await bootPlayer(page, { settings });
+  await bootPlayer(page, { settings, bundle: BUNDLE });
+  await page.evaluate('TheaterTest.serveSettingUpdates()');
   await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2);
   await enterTheater(page);
   return page;

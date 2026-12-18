@@ -1,10 +1,11 @@
+import { CHAT_PREFERENCES_KEY } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
+import { sendSettingUpdate } from '../core/setting-updates';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
 import { registeredHostPlayback } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
 import { serviceAutoEnabled } from '../providers/settings-values';
-import { updateStoredSetting } from '../stored-setting';
 import { saveAutoTheaterEnabled } from './auto-theater-settings';
 import { createNavigation } from './navigation';
 import { createSeekHold, SEEK_HOLD_RATE } from './seek-hold';
@@ -191,7 +192,7 @@ import { createToolbar } from './toolbar';
 import { CONTROLS_VISIBILITY_ICON, KEEP_CONTROLS_VISIBLE_STORAGE_KEY, resolveKeepControlsVisible } from './controls-visibility';
 import { closeMenuPopover } from './menu-popover';
 import { installChatShortcutRelay, isChatDocument, isChatShortcutMessage, isNativeChatEvent } from '../chat';
-import { CHAT_PREFERENCES_STORAGE_KEY, hydrateChatPreferences, nativeChatState, startNativeChatSession, stopNativeChatSession, toggleNativeChat } from './chat';
+import { hydrateChatPreferences, nativeChatState, startNativeChatSession, stopNativeChatSession, toggleNativeChat } from './chat';
 
 const session = new PlayerSession();
 const frames = new FrameCoordinator(() => session.ensureNonce());
@@ -1022,15 +1023,14 @@ function applyProviderFlags(next: MediaProviderFlags): void {
   if (changed) wrapper?._syncAutoTheaterAvailability?.();
 }
 
-// The per-service maps and the caption style are saved through updateStoredSetting: this page's copy may be
-// older than storage, so only this page's change is merged into what storage holds now.
+// The per-service maps and the caption style are saved by the background (sendSettingUpdate): this page's copy may
+// be older than storage, so it sends only the viewer's change.
 
 function persistCaptionPreference(pref: CaptionLanguagePreference): void {
   const host = captionPreferenceHost(window.location.hostname);
   if (!host) return;
   refs.captionPreferenceMap = upsertCaptionPreference(refs.captionPreferenceMap, host, pref);
-  void updateStoredSetting(CAPTION_PREF_STORAGE_KEY, stored => upsertCaptionPreference(resolveCaptionPreferenceMap(stored), host, pref))
-    .catch(() => {});
+  sendSettingUpdate({ key: CAPTION_PREF_STORAGE_KEY, host, preference: pref }).catch(() => {});
 }
 
 function persistAudioPreference(preference: string | null): void {
@@ -1038,18 +1038,14 @@ function persistAudioPreference(preference: string | null): void {
   if (!host) return;
   refs.audioPreferenceMap = upsertAudioPreference(refs.audioPreferenceMap, host, preference);
   // The next item reads the in-memory map; a failed write only loses the choice for later visits.
-  if (typeof chrome === 'undefined' || !chrome.storage?.sync) return;
-  updateStoredSetting(AUDIO_PREF_STORAGE_KEY, stored => upsertAudioPreference(resolveAudioPreferences(stored), host, preference))
-    .catch((error: unknown) => {
-      console.warn('[Theater Everywhere] Could not save the audio language:', error);
-    });
+  sendSettingUpdate({ key: AUDIO_PREF_STORAGE_KEY, host, preference }).catch((error: unknown) => {
+    console.warn('[Theater Everywhere] Could not save the audio language:', error);
+  });
 }
 
 function persistCaptionStyle(changes: Partial<CaptionStyle>, save = true): void {
   applyCaptionStyleToTheater({ ...ui().captionStyle, ...changes });
-  if (!save) return;
-  void updateStoredSetting(CAPTION_STYLE_STORAGE_KEY, stored => resolveCaptionStyle({ ...resolveCaptionStyle(stored), ...changes }))
-    .catch(() => {});
+  if (save) sendSettingUpdate({ key: CAPTION_STYLE_STORAGE_KEY, changes }).catch(() => {});
 }
 
 function applyCaptionStyleToTheater(style: CaptionStyle): void {
@@ -1400,7 +1396,7 @@ async function checkBlacklistAndInit(): Promise<void> {
       SEEK_HOLD_STORAGE_KEY,
       SPONSORBLOCK_STORAGE_KEY,
       VOLUME_BOOST_STORAGE_KEY,
-      CHAT_PREFERENCES_STORAGE_KEY,
+      CHAT_PREFERENCES_KEY,
       KEEP_CONTROLS_VISIBLE_STORAGE_KEY,
       ...mediaProviderFlagStorageKeys(),
       ACCENT_COLOR_STORAGE_KEY,
@@ -1419,7 +1415,7 @@ async function checkBlacklistAndInit(): Promise<void> {
     Object.assign(data, changedSinceRead);
     providerSettings = data[PROVIDER_SETTINGS_KEY];
     const blacklist = (data.blacklist || []) as string[];
-    hydrateChatPreferences(data[CHAT_PREFERENCES_STORAGE_KEY]);
+    hydrateChatPreferences(data[CHAT_PREFERENCES_KEY]);
     const saved = data.shortcuts || {};
     applyProviderFlags(resolveMediaProviderFlags(data as Record<string, unknown>));
     uiStore.dispatch({
@@ -2820,8 +2816,6 @@ export function bootstrapPlayerRuntime(): void {
   // The announcement never gates the policy/settings read; until it arrives the row reads Extension settings.
   if (typeof chrome !== 'undefined' && chrome.storage?.local) void readPendingUpdate();
   checkBlacklistAndInit();
-  // A page back from the back/forward cache missed the changes saved while it was away.
-  window.addEventListener('pageshow', event => { if (event.persisted) void checkBlacklistAndInit(); });
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
@@ -2832,7 +2826,6 @@ export function bootstrapPlayerRuntime(): void {
       if (areaName !== 'sync') return;
       for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;
       if (changes[LANGUAGE_STORAGE_KEY]) void languageRuntime.set(changes[LANGUAGE_STORAGE_KEY].newValue);
-      if (changes[CHAT_PREFERENCES_STORAGE_KEY]) hydrateChatPreferences(changes[CHAT_PREFERENCES_STORAGE_KEY].newValue);
 
       if (changes[SPONSORBLOCK_STORAGE_KEY]) {
         const enabled = resolveSponsorBlockMarkers(changes[SPONSORBLOCK_STORAGE_KEY].newValue);

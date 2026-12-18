@@ -1,3 +1,4 @@
+import { createSettingUpdateQueue, readSettingUpdate, SETTING_UPDATE_ACTION } from '../core/setting-updates';
 import { SLEEP_TIMER_ACTION } from '../core/sleep-timer';
 import { installPlan, SETUP_HASH, SETUP_STATE_KEY } from '../first-run-setup';
 import { ACK_UPDATE_ACTION, isOpenOptionsRequest, type OptionsSection } from '../protocol/options-page';
@@ -141,6 +142,11 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 void reconcileSleepTimer();
 
+const settingUpdates = createSettingUpdateQueue({
+  read: async key => (await chrome.storage.sync.get(key))[key],
+  write: async (key, value) => { await chrome.storage.sync.set({ [key]: value }); }
+});
+
 const shortcutUpdates = createShortcutUpdateQueue({
   read: async () => withShortcutDefaults((await chrome.storage.sync.get('shortcuts')).shortcuts),
   write: async shortcuts => { await chrome.storage.sync.set({ shortcuts }); }
@@ -236,6 +242,18 @@ chrome.runtime.onMessage.addListener((message: any, _sender: chrome.runtime.Mess
   }
   if (message?.action === 'get-language-catalog') {
     loadLanguageCatalog(message.locale).then(sendResponse).catch(() => sendResponse(null));
+    return true;
+  }
+  if (message?.action === SETTING_UPDATE_ACTION) {
+    const update = readSettingUpdate(message.update);
+    if (_sender.id !== chrome.runtime.id || !update) {
+      sendResponse(false);
+      return false;
+    }
+    settingUpdates.apply(update).then(() => sendResponse(true), (error: unknown) => {
+      console.error('[Theater Everywhere] Could not save a setting:', error);
+      sendResponse(false);
+    });
     return true;
   }
   if (message?.action === 'update-shortcuts') {
