@@ -23,10 +23,13 @@ import type { PlayerChromeContext } from './runtime-context';
 import { shortcutAriaKeyshortcuts, shortcutMarkup } from './shortcut-display';
 import { shortcutDisplayEnv } from './shortcuts';
 
-let preferences: ChatPreferences = {};
-/** Fields this page changed and has not saved yet. */
+/** What this page shows per provider: the saved preferences with its unsaved changes on top. Updated in place. */
+const preferences: ChatPreferences = {};
+/** Fields this page changed and has not saved yet; a value saved elsewhere never replaces them. */
 let unsaved: ChatPreferenceChanges = {};
 let controller: ChatController | null = null;
+/** Whether the viewer is dragging the chat width, from the mounted separator. */
+let holdsWidth = () => false;
 const subscribers = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -68,9 +71,30 @@ function displayedTheme(state: ChatState | null): ChatTheme {
   return provider ? storedTheme(provider) : 'native';
 }
 
+/**
+ * Takes the saved preferences, read at load or changed by another page: later chat sessions start from them,
+ * and the open one takes their width and theme, except fields this page changed and has not saved yet.
+ */
 export function hydrateChatPreferences(value: unknown): void {
   if (!value || typeof value !== 'object') return;
-  preferences = readChatPreferences(value);
+  const saved = readChatPreferences(value);
+  const dragged = holdsWidth() ? controller?.state.surface?.provider : undefined;
+  for (const provider of MEDIA_PROVIDER_IDS) {
+    const shown = preferences[provider];
+    if (provider === dragged && shown) {
+      // A drag can outlast the save delay: the width under the pointer is newer than one saved meanwhile.
+      unsaved[provider] = { ...unsaved[provider], width: shown.width };
+      schedulePersist();
+    }
+    const entry = saved[provider];
+    const own = unsaved[provider];
+    if (!entry) {
+      if (!own) delete preferences[provider];
+      continue;
+    }
+    const preference = preferences[provider] = { ...entry, ...own };
+    controller?.adoptPreference(provider, preference);
+  }
 }
 
 export function nativeChatState(): ChatState | null {
@@ -146,7 +170,11 @@ export function mountNativeChatControls(
     setWidth: width => controller?.setWidth(width)
   });
   ctx.mountPlayerUi(separator.element);
-  scope.add(() => separator.element.remove());
+  holdsWidth = separator.holdsWidth;
+  scope.add(() => {
+    separator.element.remove();
+    if (holdsWidth === separator.holdsWidth) holdsWidth = () => false;
+  });
   // The player UI's idle state, as the header HUD follows it: the separator fades with the bar.
   const syncChromeVisibility = () => separator.setChromeVisible(ctx.ui().toolbarVisible);
   scope.add(ctx.uiStore.subscribe(syncChromeVisibility));

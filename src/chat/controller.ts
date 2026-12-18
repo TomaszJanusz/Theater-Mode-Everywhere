@@ -34,6 +34,7 @@ export interface ChatControllerOptions {
   onLayoutChange: () => void;
   /** Move focus to the TME toggle before the hidden chat becomes inert. */
   focusToggle?: () => void;
+  /** Read when a provider's preference is first needed, so it may be updated in place. */
   initialPreferences?: Partial<Record<MediaProviderId, ChatPreference>>;
   /** `changed` names the one field this save is for; the others are what this page shows. */
   persistPreference?: (provider: MediaProviderId, preference: ChatPreference, changed: keyof ChatPreference) => void;
@@ -206,6 +207,22 @@ export class ChatController {
     preference.theme = next;
     this.persist(provider, 'theme');
     this.refresh();
+  }
+
+  /**
+   * Takes the width and theme of a preference saved by another page and read back through validation.
+   * Visibility stays this page's own: the service's chat state seeds it for each content, and showing or
+   * hiding chat elsewhere must not toggle it here.
+   */
+  adoptPreference(provider: MediaProviderId, saved: ChatPreference): void {
+    const preference = this.memory.get(provider);
+    // A provider this page has not shown yet reads the saved preferences when it first needs them.
+    if (this.disposed || !preference) return;
+    const { width, theme } = preference;
+    preference.width = saved.width;
+    preference.theme = normalizeChatTheme(saved.theme);
+    if (preference.theme !== theme) this.refresh();
+    else if (preference.width !== width) this.publish(this.current.surface);
   }
 
   dispose(): void {

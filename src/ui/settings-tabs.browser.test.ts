@@ -122,6 +122,19 @@ async function stepChatWidth(page: Page, key: 'ArrowLeft' | 'ArrowRight', times:
   for (let index = 0; index < times; index += 1) await page.keyboard.press(key);
 }
 
+const chatState = (page: Page) => page.evaluate(() => window.SettingsTabs.nativeChatState());
+
+/** Where the pointer takes hold of the chat's edge. */
+async function separatorCenter(page: Page): Promise<{ x: number; y: number }> {
+  const box = await page.locator('.theater-chat-separator').boundingBox();
+  assert.ok(box, 'the separator is shown');
+  return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+}
+
+/** Another tab's save of the YouTube chat preference, as its background would write it. */
+const saveChatElsewhere = (page: Page, preference: Saved) =>
+  page.evaluate(youtube => chrome.storage.sync.set({ nativeChatPreferences: { youtube } }), preference);
+
 async function chooseChatTheme(page: Page, theme: 'light' | 'native' | 'dark'): Promise<void> {
   await page.locator('.player-settings-btn').click();
   await page.locator('.theater-chat-theme-select').selectOption(theme);
@@ -215,6 +228,80 @@ describe('settings shared by two tabs', () => {
       await older.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
       const chat = await saved.chat({ visible: false });
       assert.deepEqual(chat, { visible: false, width: 400, theme: 'dark' }, 'the older tab saved only what it changed');
+    });
+
+    it(`follows chat width and theme from another tab without moving the width this tab is dragging in ${engine}`, { timeout: 60_000 }, async t => {
+      const context = await newContext(engine, t);
+      const store: Saved = { keepControlsVisible: true, nativeChatPreferences: structuredClone(SAVED_CHAT) };
+      const saved = await sharedStorage(context, store);
+      await serveFixtures(context);
+      const dragging = await enterTheater(await openTab(context, 'https://www.youtube.com/watch?v=draggingtab'));
+      const other = await enterTheater(await openTab(context, 'https://www.youtube.com/watch?v=othertabxxx'));
+      await chatReady(dragging);
+      await chatReady(other);
+
+      await stepChatWidth(other, 'ArrowLeft', 4);
+      await saved.chat({ width: 380 });
+      await dragging.waitForFunction(() => window.SettingsTabs.nativeChatState()?.width === 380);
+
+      // The viewer holds the separator still long enough for the width to be saved, as a drag may.
+      await dragging.bringToFront();
+      const start = await separatorCenter(dragging);
+      await dragging.mouse.move(start.x, start.y);
+      await dragging.mouse.down();
+      await dragging.mouse.move(start.x - 60, start.y, { steps: 6 });
+      await saved.chat({ width: 440 });
+
+      // Meanwhile a narrower, darker chat is saved elsewhere. A live drag writes the pointer's width again every
+      // frame, so a jump would last one frame: the separator's reported width records every step.
+      await dragging.locator('.theater-chat-separator').evaluate(separator => {
+        const widths: string[] = [];
+        (window as Window & { __widths?: string[] }).__widths = widths;
+        new MutationObserver(() => widths.push(separator.getAttribute('aria-valuenow') ?? ''))
+          .observe(separator, { attributeFilter: ['aria-valuenow'] });
+      });
+      await saveChatElsewhere(other, { visible: true, width: 400, theme: 'dark' });
+      await dragging.waitForFunction(() => window.SettingsTabs.nativeChatState()?.theme === 'dark');
+      assert.equal((await chatState(dragging))?.width, 440);
+      const widths = await dragging.evaluate(() => (window as Window & { __widths?: string[] }).__widths ?? []);
+      assert.ok(widths.every(width => width === '440'), `the width under the pointer jumped: ${widths.join(', ')}`);
+
+      // The drag is the newer change, so its width is saved over the one saved meanwhile.
+      await dragging.mouse.up();
+      assert.deepEqual(await saved.chat({ width: 440 }), { visible: true, width: 440, theme: 'dark' });
+      await other.waitForFunction(() => window.SettingsTabs.nativeChatState()?.width === 440);
+    });
+
+    it(`takes a chat width saved elsewhere while its separator is pressed but not moved, and drags on from it, in ${engine}`, { timeout: 60_000 }, async t => {
+      const context = await newContext(engine, t);
+      const store: Saved = { keepControlsVisible: true, nativeChatPreferences: structuredClone(SAVED_CHAT) };
+      const saved = await sharedStorage(context, store);
+      await serveFixtures(context);
+      const pressing = await enterTheater(await openTab(context, 'https://www.youtube.com/watch?v=pressingtab'));
+      const other = await enterTheater(await openTab(context, 'https://www.youtube.com/watch?v=othertabxxx'));
+      await chatReady(pressing);
+      await pressing.bringToFront();
+
+      const start = await separatorCenter(pressing);
+      await pressing.mouse.move(start.x, start.y);
+      await pressing.mouse.down();
+      await saveChatElsewhere(other, { visible: true, width: 400, theme: 'native' });
+      await pressing.waitForFunction(() => window.SettingsTabs.nativeChatState()?.width === 400);
+      await pressing.mouse.up();
+      // Any width this tab held would leave with its next save.
+      await chooseChatTheme(pressing, 'dark');
+      assert.deepEqual(await saved.chat({ theme: 'dark' }), { visible: true, width: 400, theme: 'dark' }, 'a press alone saved no width');
+
+      // Pressed again while another width is saved elsewhere, then moved: the drag starts from the width shown.
+      const next = await separatorCenter(pressing);
+      await pressing.mouse.move(next.x, next.y);
+      await pressing.mouse.down();
+      await saveChatElsewhere(other, { visible: true, width: 380, theme: 'dark' });
+      await pressing.waitForFunction(() => window.SettingsTabs.nativeChatState()?.width === 380);
+      await pressing.mouse.move(next.x - 30, next.y, { steps: 3 });
+      await pressing.mouse.up();
+      assert.equal((await chatState(pressing))?.width, 410);
+      await saved.chat({ width: 410 });
     });
 
     it(`keeps a subtitle style field another tab saved when this tab saves another, from the dialog or the size shortcut, in ${engine}`, { timeout: 60_000 }, async t => {

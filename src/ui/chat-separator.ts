@@ -39,6 +39,8 @@ export interface ChatSeparator {
   update(state: ChatSeparatorState): void;
   /** Follows the player UI's idle state; pointing at, holding or focusing the separator still shows it. */
   setChromeVisible(visible: boolean): void;
+  /** True from the pointer's first move of the edge until release: the width is the viewer's. */
+  holdsWidth(): boolean;
 }
 
 const STEP_PX = 10;
@@ -69,6 +71,8 @@ interface Drag {
   startWidth: number;
   /** Where the pointer has put the edge; the applied width follows it live, or when the drag settles. */
   preview: number;
+  /** Until the pointer moves the edge, the drag applies nothing and follows the applied width. */
+  moved: boolean;
   frame: number;
   /** The previous frame's time and whether it wrote a width, for the budget. */
   lastFrame: { at: number; wrote: boolean } | null;
@@ -162,6 +166,7 @@ export function createChatSeparator(options: ChatSeparatorOptions): ChatSeparato
     setChromeVisible(visible) {
       element.toggleAttribute('data-chrome-hidden', !visible);
     },
+    holdsWidth: drag.holdsWidth,
     update(state) {
       width = clamp(state.width);
       element.setAttribute('aria-valuenow', String(width));
@@ -178,12 +183,14 @@ export function createChatSeparator(options: ChatSeparatorOptions): ChatSeparato
 }
 
 /** Pointer capture, the frame loop of a drag, and its live or previewing writes. */
-function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean): void } {
+function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean): void; holdsWidth(): boolean } {
   const { element, scope, clock, frames, budget } = host;
   let drag: Drag | null = null;
 
   /** The applied edge is the host's right edge; the pointer's edge sits `width - preview` px from it. */
   const place = () => {
+    // Pressed but not moved, the edge stays on the applied width, which another page's save may change.
+    if (drag && !drag.moved) drag.startWidth = drag.preview = host.width();
     const offset = drag ? host.width() - drag.preview : 0;
     element.style.transform = offset ? `translateX(${offset}px)` : '';
   };
@@ -192,7 +199,7 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
   const end = (commit: boolean) => {
     if (!drag) return;
     const current = drag;
-    if (commit) host.apply(current.preview);
+    if (commit && current.moved) host.apply(current.preview);
     drag = null;
     current.scope.dispose();
   };
@@ -205,7 +212,7 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
     if (current.lastFrame) budget.frame(now - current.lastFrame.at, current.lastFrame.wrote);
     let wrote = current.wroteBetweenFrames;
     current.wroteBetweenFrames = false;
-    if (budget.live && host.apply(current.preview)) wrote = true;
+    if (budget.live && current.moved && host.apply(current.preview)) wrote = true;
     current.lastFrame = { at: now, wrote };
     element.dataset.dragMode = budget.live ? 'live' : 'preview';
     place();
@@ -222,7 +229,7 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
     const dragScope = scope.child();
     const width = host.width();
     const current: Drag = {
-      pointerId: event.pointerId, startX: event.clientX, startWidth: width, preview: width,
+      pointerId: event.pointerId, startX: event.clientX, startWidth: width, preview: width, moved: false,
       frame: 0, lastFrame: null, wroteBetweenFrames: false, settle: undefined, scope: dragScope
     };
     drag = current;
@@ -254,6 +261,8 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
     const current = drag;
     if (!current || event.pointerId !== current.pointerId) return;
     event.preventDefault();
+    if (!current.moved && event.clientX === current.startX) return;
+    current.moved = true;
     current.preview = host.clamp(current.startWidth + current.startX - event.clientX);
     // Live, the next frame applies the width and this timer finds nothing to do.
     clock.clearTimeout(current.settle);
@@ -269,5 +278,5 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
     });
   }
 
-  return { place, end };
+  return { place, end, holdsWidth: () => drag?.moved === true };
 }

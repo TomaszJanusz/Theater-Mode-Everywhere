@@ -2826,6 +2826,7 @@ export function bootstrapPlayerRuntime(): void {
       if (areaName !== 'sync') return;
       for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;
       if (changes[LANGUAGE_STORAGE_KEY]) void languageRuntime.set(changes[LANGUAGE_STORAGE_KEY].newValue);
+      if (changes[CHAT_PREFERENCES_KEY]) hydrateChatPreferences(changes[CHAT_PREFERENCES_KEY].newValue);
 
       if (changes[SPONSORBLOCK_STORAGE_KEY]) {
         const enabled = resolveSponsorBlockMarkers(changes[SPONSORBLOCK_STORAGE_KEY].newValue);
