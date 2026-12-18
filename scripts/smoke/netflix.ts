@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { netflixAudioHtml } from '../../src/providers/netflix/test-utils/audio-fixture';
 
-import { extensionWorker, ROOT, type BrowserContext, type Page, type Route } from './helpers';
+import { extensionWorker, ROOT, savedSyncField, type BrowserContext, type Page, type Route } from './helpers';
 import { assertAutoTheaterEntry } from './provider-auto-theater';
 import { watchBridgeQuery } from './providers';
 
@@ -51,7 +51,7 @@ export async function assertNetflixProvider(page: Page, context: BrowserContext)
     await page.locator('#theater-audio-track-list .theater-cc-menu-item').filter({ hasText: /^polski$/ }).click();
     await page.locator('[data-language-line="audio"]').filter({ hasText: 'polski' }).waitFor();
     await page.waitForFunction('nf.current.trackId === "A:2:1;2;pl;0;0;0;"');
-    assert.equal((await worker.evaluate(() => chrome.storage.sync.get('audioPreferenceByHost'))).audioPreferenceByHost?.['netflix.com'], 'pl');
+    await savedSyncField(worker, 'audioPreferenceByHost', 'netflix.com', 'pl');
     await page.keyboard.press('Escape');
     await page.locator('.theater-controls-wrapper').waitFor({ state: 'detached' });
     assert.equal(await page.evaluate('nf.listenerCount()'), 0, 'exit removes Cadmium listeners');
