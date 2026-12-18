@@ -21,9 +21,10 @@ import { createSessionId } from '../protocol/frame-messages';
 export const SETTING_UPDATE_ACTION = 'update-setting';
 
 /**
- * A page that is leaving cannot send: Chromium drops a message sent on `pagehide` while the background sleeps. It
- * stores the update in `chrome.storage.local` under this prefix instead, which wakes the background; the background
- * applies it like a message and removes it. Only the background writes the settings themselves.
+ * A page that is leaving has no reliable way out: Chromium drops a message sent on `pagehide` while the background
+ * sleeps, and Firefox drops a `chrome.storage.local` write made then. So it does both under one key: it stores the
+ * update in `chrome.storage.local` under this prefix, which wakes the background, and sends it with that key. The
+ * background applies each key once and removes the entry. Only the background writes the settings themselves.
  */
 export const LEFT_UPDATE_PREFIX = 'settingUpdate:';
 
@@ -36,15 +37,24 @@ export type SettingUpdate =
   // Null returns the service to its default.
   | { key: typeof AUDIO_PREF_STORAGE_KEY; host: string; preference: string | null };
 
-/** Sends the viewer's change to the background; settles once it is saved and rejects when it was not. */
-export async function sendSettingUpdate(update: SettingUpdate): Promise<void> {
-  if (!await chrome.runtime.sendMessage({ action: SETTING_UPDATE_ACTION, update })) throw new Error('Not saved');
+/**
+ * Sends the viewer's change to the background; settles once it is saved and rejects when it was not. A page that is
+ * leaving also stores it (see {@link LEFT_UPDATE_PREFIX}).
+ */
+export async function sendSettingUpdate(update: SettingUpdate, leaving?: boolean): Promise<void> {
+  // The time first (13 digits until 2286), so the background applies what pages left in the order they left it.
+  const key = leaving ? `${LEFT_UPDATE_PREFIX}${Date.now()}${createSessionId()}` : undefined;
+  if (key) void chrome.storage.local.set({ [key]: update });
+  if (!await chrome.runtime.sendMessage({ action: SETTING_UPDATE_ACTION, update, key })) throw new Error('Not saved');
 }
 
-/** Leaves the viewer's change for the background as the page goes (see {@link LEFT_UPDATE_PREFIX}). */
-export async function leaveSettingUpdate(update: SettingUpdate): Promise<void> {
-  // The time first (13 digits until 2286), so the background applies what pages left in the order they left it.
-  await chrome.storage.local.set({ [`${LEFT_UPDATE_PREFIX}${Date.now()}${createSessionId()}`]: update });
+/**
+ * The key a leaving page sent its update with: undefined when there is none, null when it is not one a page makes.
+ * Checked, as the background removes the `chrome.storage.local` entry it names.
+ */
+export function readLeftKey(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'string' && /^settingUpdate:\d{13}[\w.-]{1,64}$/.test(value) ? value : null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -130,49 +140,61 @@ export function sameStoredValue(left: unknown, right: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameStoredValue(a[key], b[key]));
 }
 
-/** The part of `chrome.storage.sync` the writer uses; the background passes the real one, tests pass fakes. */
+/** The part of extension storage the writer uses; the background passes the real one, tests pass fakes. */
 export interface SettingStorage {
   read(key: string): Promise<unknown>;
   write(key: string, value: unknown): Promise<void>;
+  /** Removes an entry a page left in `chrome.storage.local`. */
+  forget(key: string): Promise<void>;
 }
 
 export interface SettingUpdateQueue {
-  apply(update: SettingUpdate): Promise<void>;
+  /** Applies a page's update; one sent with the key of an entry it left also removes that entry. */
+  apply(update: SettingUpdate, key?: string): Promise<void>;
+  /** Applies the entries pages left, oldest first, as `chrome.storage.local` holds or reports them. */
+  applyLeft(entries: Record<string, unknown> | Promise<Record<string, unknown>>): Promise<void>;
 }
 
 /**
  * The one writer of these settings. Updates run one after another, so two tabs' updates never interleave their read
  * and write, and one that changes nothing writes nothing: a change costs at most one sync write.
+ *
+ * An update a page left has a key, and each key is applied once in the background's lifetime, when its turn comes:
+ * the page also sent it, and an entry that wakes the background is seen both at start and as it is stored. A later
+ * copy only removes the entry. The entry goes before the next update runs, so if the background stops between the
+ * write and the removal, applying it again at the next start finds its change stored and nothing newer to undo.
  */
 export function createSettingUpdateQueue(storage: SettingStorage): SettingUpdateQueue {
+  const applied = new Set<string>();
   let tail: Promise<unknown> = Promise.resolve();
-  return {
-    apply(update) {
-      const operation = tail.then(async () => {
-        const stored = await storage.read(update.key);
-        const next = applySettingUpdate(stored, update);
-        if (!sameStoredValue(next, stored)) await storage.write(update.key, next);
-      });
-      tail = operation.catch(() => {});
-      return operation;
-    }
+  const enqueue = (task: () => Promise<void>): Promise<void> => {
+    const operation = tail.then(task);
+    tail = operation.catch(() => {});
+    return operation;
   };
-}
-
-/**
- * Applies the updates pages left (the entries of `chrome.storage.local` whose keys have {@link LEFT_UPDATE_PREFIX}),
- * oldest first, then removes them, applied or not: the page that left one cannot retry it. An entry is untrusted
- * input, as a message is. Seeing one twice, at start and as a change, applies the same change again, which writes
- * nothing.
- */
-export async function applyLeftUpdates(
-  entries: Record<string, unknown>, queue: SettingUpdateQueue, remove: (keys: string[]) => Promise<void>
-): Promise<void> {
-  const keys = Object.keys(entries).filter(key => key.startsWith(LEFT_UPDATE_PREFIX) && entries[key] !== undefined).sort();
-  if (!keys.length) return;
-  const updates = keys.map(key => readSettingUpdate(entries[key])).filter(update => update !== null);
-  const results = await Promise.allSettled(updates.map(update => queue.apply(update)));
-  await remove(keys);
-  const failed = results.find(result => result.status === 'rejected');
-  if (failed) throw failed.reason;
+  async function save(update: SettingUpdate | null, key?: string): Promise<void> {
+    if (key && applied.has(key)) return storage.forget(key);
+    if (key) applied.add(key);
+    try {
+      if (!update) return;
+      const stored = await storage.read(update.key);
+      const next = applySettingUpdate(stored, update);
+      if (!sameStoredValue(next, stored)) await storage.write(update.key, next);
+    } finally {
+      // Applied or not: the page that left it cannot send it again, and a later start must not apply it over newer values.
+      if (key) await storage.forget(key);
+    }
+  }
+  return {
+    apply: (update, key) => enqueue(() => save(update, key)),
+    applyLeft: entries => enqueue(async () => {
+      const left = await entries;
+      const failures: unknown[] = [];
+      for (const key of Object.keys(left).filter(key => key.startsWith(LEFT_UPDATE_PREFIX) && left[key] !== undefined).sort()) {
+        // An entry is untrusted input, as a message is.
+        await save(readSettingUpdate(left[key]), key).catch((error: unknown) => { failures.push(error); });
+      }
+      if (failures.length) throw failures[0];
+    })
+  };
 }

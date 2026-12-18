@@ -30,7 +30,7 @@ export async function installContextChromeStub(context: BrowserContext, saved: S
       window.dispatchEvent(new CustomEvent('fixture-storage', { detail: changes }));
     }, changes).catch(() => {})));
   };
-  const settingUpdates = createSettingUpdateQueue({ read: async key => saved[key], write: (key, value) => write({ [key]: value }) });
+  const settingUpdates = createSettingUpdateQueue({ read: async key => saved[key], write: (key, value) => write({ [key]: value }), forget: async () => {} });
   await context.exposeBinding('readSettings', async source => {
     const snapshot = { ...saved };
     await options.holdRead?.(source.page);

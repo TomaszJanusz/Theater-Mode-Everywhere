@@ -5,7 +5,7 @@ import { describe, it, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Frame, Page, Route } from 'playwright';
 
 import type { ChatState } from '../chat';
-import { readSettingUpdate } from '../core/setting-updates';
+import { readLeftKey, readSettingUpdate } from '../core/setting-updates';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
 import { PROVIDER_ENTRIES, SERVE_SETTING_UPDATES, bundleModules, playerStylesheets } from '../test-utils/player-boot';
 import type { sharedTestBrowser } from '../test-utils/test-browser';
@@ -1689,7 +1689,7 @@ describe('native chat browser session', () => {
     assert.equal(layout.state?.width, 440, JSON.stringify(layout.state));
     assert.deepEqual(pageErrors(page), []);
   });
-  it('flushes pending chat preferences on theater exit, and leaves them in storage as the page goes', { skip: skipUnlessEngine('chromium'), timeout: 60_000 }, async t => {
+  it('flushes pending chat preferences on theater exit, and sends and stores them as the page goes', { skip: skipUnlessEngine('chromium'), timeout: 60_000 }, async t => {
     const browser = pagesOf(browsers.chromium, t);
     for (const provider of ['youtube', 'twitch'] as const) {
       for (const ending of ['exit', 'pagehide'] as const) {
@@ -1703,7 +1703,7 @@ describe('native chat browser session', () => {
           const root = document.getElementById('theater-everywhere-ui')!.shadowRoot!;
           const extension = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown }; storage: Record<string, unknown> } }).chrome;
           const send = extension.runtime.sendMessage;
-          // What goes to the background: a message, or an update left in local storage.
+          // What goes to the background: a message, and an update left in local storage.
           const sent: unknown[] = [];
           const left: Array<Record<string, unknown>> = [];
           extension.runtime.sendMessage = message => { sent.push(message); return send(message); };
@@ -1723,18 +1723,20 @@ describe('native chat browser session', () => {
         assert.equal(result.pending, 0, provider + ' should debounce ordinary changes');
         const saved = { visible: false, width: 440, theme: 'dark' };
         const update = { key: 'nativeChatPreferences', provider, changes: saved, shown: saved };
+        // As `chrome.runtime` delivers it: serialized, so a key the page leaves out is absent.
+        const sent = JSON.parse(JSON.stringify(result.sent)) as unknown[];
         if (ending === 'pagehide') {
-          // Chromium drops a message sent as the page goes while the background sleeps; a storage write survives.
-          assert.deepEqual(result.sent, [], provider + ' should send nothing as the page goes');
+          // Chromium drops the message while the background sleeps, Firefox the storage write: the page does both.
           assert.equal(result.left.length, 1);
           const [[key, entry]] = Object.entries(result.left[0]);
-          assert.match(key, /^settingUpdate:\d{13}/);
+          assert.equal(readLeftKey(key), key);
           assert.deepEqual(readSettingUpdate(entry), update, provider + ' should leave one update the background accepts');
+          assert.deepEqual(sent, [{ action: 'update-setting', update, key }], provider + ' should send it under the same key');
           await page.close();
           continue;
         }
         assert.deepEqual(result.left, []);
-        assert.deepEqual(result.sent, [{ action: 'update-setting', update }], provider + ' should send one update on exit');
+        assert.deepEqual(sent, [{ action: 'update-setting', update }], provider + ' should send one update on exit');
         await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
         await page.reload({ waitUntil: 'load' });
         await boot(page);

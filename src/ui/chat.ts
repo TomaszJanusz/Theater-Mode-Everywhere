@@ -14,7 +14,7 @@ import {
   type ChatPreferences
 } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
-import { leaveSettingUpdate, sendSettingUpdate } from '../core/setting-updates';
+import { sendSettingUpdate } from '../core/setting-updates';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
 
 import { createChatSeparator } from './chat-separator';
@@ -42,14 +42,13 @@ function flushPersist(leaving?: Event): void {
   window.removeEventListener('pagehide', flushPersist);
   const pending = unsaved;
   unsaved = {};
-  const save = leaving ? leaveSettingUpdate : sendSettingUpdate;
   // Only the changed fields: this page's other values may be older than storage.
   for (const provider of MEDIA_PROVIDER_IDS) {
     const changes = pending[provider];
     const shown = preferences[provider];
     if (!changes || !shown) continue;
     // A failed save is retried with the next change; native chat stays usable without extension storage.
-    save({ key: CHAT_PREFERENCES_KEY, provider, changes, shown })
+    sendSettingUpdate({ key: CHAT_PREFERENCES_KEY, provider, changes, shown }, !!leaving)
       .catch(() => { unsaved[provider] = { ...changes, ...unsaved[provider] }; });
   }
 }

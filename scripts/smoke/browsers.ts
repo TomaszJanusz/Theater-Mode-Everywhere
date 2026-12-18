@@ -9,7 +9,7 @@ import { assertAppearanceModes } from './appearance';
 import { assertAudioWorld } from './audio';
 import { assertAutoTheater } from './auto-theater';
 import { assertBilibiliProvider, assertBilibiliTvProvider } from './bilibili-providers';
-import { assertChatSavedOnExit } from './chat-exit';
+import { assertChatSavedOnExit, assertFirefoxChatOnExit } from './chat-exit';
 import { assertDisneyProvider } from './disney';
 import { FirefoxRemote } from './firefox-rdp';
 import { assertFreshInstall, closeInstallSetup } from './first-run-setup';
@@ -284,6 +284,7 @@ async function smokeFirefox(origin: string, unpackedDir: string, scenarios: Entr
     installed = await installedFirefox(userDataDir, unpackedDir);
     const { context } = installed;
     await closeInstallSetup(context);
+    if (process.env.THEATER_SMOKE_CHAT_EXIT_ONLY === '1') return await assertFirefoxChatOnExit(context);
     const page = context.pages()[0] || await context.newPage();
     if (process.env.THEATER_SMOKE_PROVIDERS_ONLY === '1') {
       await runProviderScenarios(page, context);
@@ -308,6 +309,7 @@ async function smokeFirefox(origin: string, unpackedDir: string, scenarios: Entr
     await waitForPlayer(page);
     await assertInstalledStartup(page);
     console.log('smoke:firefox installed extension startup passed');
+    await assertFirefoxChatOnExit(context);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForPlayer(page);
     await assertStorageWorlds(page, context);

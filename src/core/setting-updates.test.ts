@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { DEFAULT_CAPTION_STYLE } from '../media-features/caption-style';
 
 import {
-  applyLeftUpdates, applySettingUpdate, createSettingUpdateQueue, readSettingUpdate, type SettingUpdate
+  applySettingUpdate, createSettingUpdateQueue, readLeftKey, readSettingUpdate, type SettingUpdate
 } from './setting-updates';
 
 const chat = (changes: object, shown = { visible: true, width: 340, theme: 'native' }) =>
@@ -15,19 +15,29 @@ const sortedKeys = (value: unknown): unknown => value && typeof value === 'objec
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedKeys((value as Record<string, unknown>)[key])]))
   : value;
 
-/** `chrome.storage.sync` over a plain object, read back as Chromium does; `writes` records every write. */
+/**
+ * `chrome.storage.sync` over a plain object, read back as Chromium does; `writes` records every write and `forgotten`
+ * every entry removed from `chrome.storage.local`.
+ */
 function fakeStorage(initial: Record<string, unknown>) {
   const store = structuredClone(initial);
   const writes: Array<[string, unknown]> = [];
+  const forgotten: string[] = [];
   const storage = {
     read: async (key: string) => sortedKeys(structuredClone(store[key])),
     write: async (key: string, value: unknown) => {
       writes.push([key, structuredClone(value)]);
       store[key] = structuredClone(value);
-    }
+    },
+    forget: async (key: string) => { forgotten.push(key); }
   };
-  return { store, writes, storage };
+  return { store, writes, forgotten, storage };
 }
+
+const SHOWN = { visible: true, width: 340, theme: 'native' };
+/** A chat change a page left, as `chrome.storage.local` holds it, keyed by the time it left. */
+const left = (time: number, changes: object): [string, unknown] =>
+  [`settingUpdate:${time}0.5`, { key: 'nativeChatPreferences', provider: 'youtube', changes, shown: SHOWN }];
 
 describe('setting updates', () => {
   it('merges a chat change into what is stored: other fields and providers keep their saved values', () => {
@@ -117,25 +127,79 @@ describe('setting updates', () => {
   });
 
   it('applies the updates pages left as they went, oldest first, and removes every one it saw', async () => {
-    const { store, writes, storage } = fakeStorage({ nativeChatPreferences: { youtube: { visible: true, width: 340, theme: 'native' } } });
-    const removed: string[][] = [];
-    const left = (time: number, changes: object) => [`settingUpdate:${time}0.5`, { key: 'nativeChatPreferences', provider: 'youtube', changes, shown: { visible: true, width: 340, theme: 'native' } }];
-    await applyLeftUpdates(Object.fromEntries([
+    const { store, writes, forgotten, storage } = fakeStorage({ nativeChatPreferences: { youtube: SHOWN } });
+    await createSettingUpdateQueue(storage).applyLeft(Object.fromEntries([
       left(1734500000002, { width: 400 }), left(1734500000001, { width: 380, theme: 'dark' }),
       // Not an update a page sends, a removal as storage reports it, and another setting's key.
       ['settingUpdate:17345000000030.5', { key: 'shortcuts' }], ['settingUpdate:17345000000040.5', undefined], ['pendingUpdate', { key: 'captionStyle' }]
-    ]), createSettingUpdateQueue(storage), async keys => { removed.push(keys); });
+    ]));
     assert.deepEqual(store.nativeChatPreferences, { youtube: { visible: true, width: 400, theme: 'dark' } }, 'the later width wins');
     assert.equal(writes.length, 2);
-    assert.deepEqual(removed, [['settingUpdate:17345000000010.5', 'settingUpdate:17345000000020.5', 'settingUpdate:17345000000030.5']]);
+    assert.deepEqual(forgotten, ['settingUpdate:17345000000010.5', 'settingUpdate:17345000000020.5', 'settingUpdate:17345000000030.5']);
   });
 
   it('removes what pages left even when saving one fails, and reports the failure', async () => {
-    const { storage } = fakeStorage({});
+    const { storage, forgotten } = fakeStorage({});
     storage.write = async () => { throw new Error('quota'); };
-    const removed: string[] = [];
-    await assert.rejects(applyLeftUpdates({ 'settingUpdate:17345000000010.5': { key: 'captionStyle', changes: { dropShadow: false } } },
-      createSettingUpdateQueue(storage), async keys => { removed.push(...keys); }), /quota/);
-    assert.deepEqual(removed, ['settingUpdate:17345000000010.5']);
+    await assert.rejects(createSettingUpdateQueue(storage).applyLeft(Object.fromEntries([left(1734500000001, { visible: false })])), /quota/);
+    assert.deepEqual(forgotten, ['settingUpdate:17345000000010.5']);
+  });
+
+  it('applies an update a page left once, whichever copy comes first, so a newer change made between stays', async () => {
+    const [key, entry] = left(1734500000001, { width: 400 });
+    const newer = chat({ width: 500 });
+    for (const order of ['message first', 'entry first']) {
+      const { store, writes, forgotten, storage } = fakeStorage({ nativeChatPreferences: { youtube: SHOWN } });
+      const queue = createSettingUpdateQueue(storage);
+      const message = () => queue.apply(readSettingUpdate(entry)!, key);
+      // The entry is also seen twice: at start, and as the change that woke the background.
+      const stored = () => queue.applyLeft({ [key]: entry });
+      await Promise.all(order === 'message first'
+        ? [message(), queue.apply(newer), stored(), stored()]
+        : [stored(), queue.apply(newer), message(), stored()]);
+      assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 500 } }, order);
+      assert.equal(writes.length, 2, order);
+      assert.deepEqual([...new Set(forgotten)], [key], `${order}: every copy removes the entry`);
+    }
+  });
+
+  it('applies what pages left before this start ahead of updates sent while it is read', async () => {
+    const { store, storage } = fakeStorage({ nativeChatPreferences: { youtube: SHOWN } });
+    const queue = createSettingUpdateQueue(storage);
+    let found!: (entries: Record<string, unknown>) => void;
+    const leftover = queue.applyLeft(new Promise(resolve => { found = resolve; }));
+    const waking = queue.apply(chat({ width: 500 }));
+    found(Object.fromEntries([left(1734500000001, { width: 400 })]));
+    await Promise.all([leftover, waking]);
+    assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 500 } });
+  });
+
+  it('applying an entry again after the background stopped before removing it changes nothing', async () => {
+    const { store, writes, storage } = fakeStorage({ nativeChatPreferences: { youtube: SHOWN } });
+    const entries = Object.fromEntries([left(1734500000001, { width: 400 })]);
+    // The first background stops after its write: the removal never finishes.
+    let written!: () => void;
+    const wrote = new Promise<void>(resolve => { written = resolve; });
+    const write = storage.write;
+    const stopped = createSettingUpdateQueue({ ...storage, write: async (key, value) => { await write(key, value); written(); }, forget: () => new Promise(() => {}) });
+    void stopped.applyLeft(entries);
+    void stopped.apply(chat({ width: 500 }));
+    await wrote;
+    // Nothing newer is written while the removal is pending, so applying the entry again at the next start writes nothing.
+    const next = createSettingUpdateQueue(storage);
+    await next.applyLeft(entries);
+    assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 400 } });
+    assert.equal(writes.length, 1);
+    await next.apply(chat({ width: 500 }));
+    assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 500 } });
+  });
+
+  it('accepts only a key a leaving page makes', () => {
+    assert.equal(readLeftKey(undefined), undefined);
+    for (const key of ['settingUpdate:1734500000001c0ffee00-1111-4222-8333-444455556666', 'settingUpdate:1734500000001te-1734500000001-a1b2'])
+      assert.equal(readLeftKey(key), key);
+    for (const key of [null, 7, '', 'pendingUpdate', 'settingUpdate:', 'settingUpdate:173450000000', 'settingUpdate:1734500000001',
+      `settingUpdate:1734500000001${'a'.repeat(65)}`, 'settingUpdate:1734500000001a/b', 'xsettingUpdate:1734500000001a'])
+      assert.equal(readLeftKey(key), null, String(key));
   });
 });

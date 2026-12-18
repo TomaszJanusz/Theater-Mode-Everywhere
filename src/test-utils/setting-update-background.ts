@@ -15,7 +15,9 @@ export function serveSettingUpdates(): void {
   const forward = runtime.sendMessage?.bind(runtime);
   const queue = createSettingUpdateQueue({
     read: async key => (await stub.storage.sync.get(key))[key],
-    write: async (key, value) => { await stub.storage.sync.set({ [key]: value }); }
+    write: async (key, value) => { await stub.storage.sync.set({ [key]: value }); },
+    // A fixture page leaves no entries: it never unloads while the test reads what it saved.
+    forget: async () => {}
   });
   runtime.sendMessage = message => {
     const request = message as { action?: unknown; update?: unknown } | null;

@@ -1,4 +1,4 @@
-import { applyLeftUpdates, createSettingUpdateQueue, readSettingUpdate, SETTING_UPDATE_ACTION } from '../core/setting-updates';
+import { createSettingUpdateQueue, readLeftKey, readSettingUpdate, SETTING_UPDATE_ACTION } from '../core/setting-updates';
 import { SLEEP_TIMER_ACTION } from '../core/sleep-timer';
 import { installPlan, SETUP_HASH, SETUP_STATE_KEY } from '../first-run-setup';
 import { ACK_UPDATE_ACTION, isOpenOptionsRequest, type OptionsSection } from '../protocol/options-page';
@@ -162,14 +162,15 @@ void reconcileSleepTimer();
 
 const settingUpdates = createSettingUpdateQueue({
   read: async key => (await chrome.storage.sync.get(key))[key],
-  write: async (key, value) => { await chrome.storage.sync.set({ [key]: value }); }
+  write: async (key, value) => { await chrome.storage.sync.set({ [key]: value }); },
+  forget: key => chrome.storage.local.remove(key)
 });
 /** Applies the updates pages left as they went, found at start or as they are stored. */
-function applyLeft(entries: Record<string, unknown>): void {
-  applyLeftUpdates(entries, settingUpdates, keys => chrome.storage.local.remove(keys))
-    .catch((error: unknown) => console.error('[Theater Everywhere] Could not save a setting:', error));
+function applyLeft(entries: Record<string, unknown> | Promise<Record<string, unknown>>): void {
+  settingUpdates.applyLeft(entries).catch((error: unknown) => console.error('[Theater Everywhere] Could not save a setting:', error));
 }
-void chrome.storage.local.get(null).then(applyLeft);
+// First in the queue: what pages left before this start is older than any message that woke the background.
+applyLeft(chrome.storage.local.get(null));
 
 const shortcutUpdates = createShortcutUpdateQueue({
   read: async () => withShortcutDefaults((await chrome.storage.sync.get('shortcuts')).shortcuts),
@@ -279,11 +280,12 @@ chrome.runtime.onMessage.addListener((message: any, _sender: chrome.runtime.Mess
   }
   if (message?.action === SETTING_UPDATE_ACTION) {
     const update = readSettingUpdate(message.update);
-    if (_sender.id !== chrome.runtime.id || !update) {
+    const key = readLeftKey(message.key);
+    if (_sender.id !== chrome.runtime.id || !update || key === null) {
       sendResponse(false);
       return false;
     }
-    settingUpdates.apply(update).then(() => sendResponse(true), (error: unknown) => {
+    settingUpdates.apply(update, key).then(() => sendResponse(true), (error: unknown) => {
       console.error('[Theater Everywhere] Could not save a setting:', error);
       sendResponse(false);
     });
