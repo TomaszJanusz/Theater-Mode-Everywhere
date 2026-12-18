@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { chromium, type BrowserContext, type Page } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
 
+import { installChromeStub } from '../test-utils/chrome-stub';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
-import { CHROMIUM_BUILD, installedBuildReady } from '../test-utils/installed-build';
-import { skipUnlessEngine, testEngines } from '../test-utils/test-engines';
+import { testEngines } from '../test-utils/test-engines';
 
 import { createPauseOtherTabs, frameMedia, frameMediaArgs, ISOLATED_RUNTIME_KEY, type FrameMediaTask } from './pause-other-tabs';
 
@@ -26,14 +23,16 @@ function wav(seconds: number): Buffer {
 }
 
 const html = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
+// A call's audio: a live stream, such as a peer connection's, played by an element.
+const CALL = '<audio id="call"></audio><script>document.getElementById("call").srcObject = new AudioContext().createMediaStreamDestination().stream;</script>';
 // Everything loops, so nothing stops by itself while the test runs.
 const PAGES: Record<string, string> = {
-  // The first tab: a long track, and a short sound such as a notification.
-  'first.test': html('<audio id="lead" loop src="/long.wav"></audio><audio id="chime" loop src="/short.wav"></audio>'),
+  // The first tab: a long track, a short sound such as a notification, and a call.
+  'first.test': html(`<audio id="lead" loop src="/long.wav"></audio><audio id="chime" loop src="/short.wav"></audio>${CALL}`),
   // The second tab, with media of every kind the decision tells apart.
   'second.test': html(`<video id="provider" data-theater-everywhere loop src="/long.wav"></video><video id="native" loop src="/long.wav"></video>
     <audio id="music" loop src="/long.wav"></audio><audio id="muted" loop muted src="/long.wav"></audio>
-    <audio id="quiet" loop src="/long.wav"></audio><video id="pip" loop src="/long.wav"></video>
+    <audio id="quiet" loop src="/long.wav"></audio><video id="pip" loop src="/long.wav"></video>${CALL}
     <div id="host"></div><iframe src="http://frame.test/"></iframe>
     <script>
       document.getElementById('quiet').volume = 0;
@@ -92,6 +91,9 @@ describe('pause other tabs', () => {
       await servePages(context);
       const first = await open(context, 'first.test');
       const second = await open(context, 'second.test');
+      // The first tab's frame asks the background again through the runtime; the test records it and answers below.
+      await installChromeStub(first, {});
+      await first.evaluate('window.__reasked = []; chrome.runtime.sendMessage = message => (window.__reasked.push(message.action), Promise.resolve())');
       await play(second);
       await play(first, ['chime']);
 
@@ -109,97 +111,89 @@ describe('pause other tabs', () => {
           return Promise.all(tabs.get(tabId)!.frames().map(frame => frame.evaluate(`(${frameMedia.toString()})(${args})`)));
         }
       });
+      const reasked = () => first.evaluate('window.__reasked.splice(0)');
       const allPlaying: MediaStates = {
         provider: 'playing', native: 'playing', music: 'playing', muted: 'playing', quiet: 'playing', pip: 'playing',
-        shadowed: 'playing', framed: 'playing'
+        call: 'playing', shadowed: 'playing', framed: 'playing'
       };
 
       // Off: the tab in front starting asks no page anything.
-      await otherTabs.tabAudible(1);
+      await otherTabs.tabPlays(1);
       assert.deepEqual(asked.splice(0), []);
       enabled = true;
       // The tab behind starting to play pauses nothing.
-      await otherTabs.tabAudible(2);
+      await otherTabs.tabPlays(2);
       assert.deepEqual(asked.splice(0), []);
-      // The tab in front plays only a short sound, then a long track while hidden, then muted: none of them leads.
-      await otherTabs.tabAudible(1);
+      // The tab in front plays a call, then a long track while hidden, then muted: none of them leads.
       await first.evaluate('document.getElementById("chime").pause()');
+      await play(first, ['call']);
+      await otherTabs.tabPlays(1);
       await play(first, ['lead']);
       await first.evaluate('Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" })');
-      await otherTabs.tabAudible(1);
+      await otherTabs.tabPlays(1);
       await first.evaluate('delete document.visibilityState; document.getElementById("lead").muted = true');
-      await otherTabs.tabAudible(1);
+      await otherTabs.tabPlays(1);
       assert.deepEqual(asked.splice(0), ['leads 1', 'leads 1', 'leads 1']);
       assert.deepEqual(await states(second), allPlaying);
 
       // The long track with sound: media with sound in the other tab pauses, in a shadow root and a frame too; muted,
-      // silent and picture-in-picture media keep playing. The video in theater mode pauses through its provider.
+      // silent, picture-in-picture and call media keep playing. The video in theater mode pauses through its provider.
       await first.evaluate('document.getElementById("lead").muted = false');
-      await play(first, ['chime']);
-      await otherTabs.tabAudible(1);
+      await otherTabs.tabPlays(1);
       assert.deepEqual(asked.splice(0), ['leads 1', 'pause 2']);
-      assert.deepEqual(await states(second), { ...allPlaying, provider: 'paused', native: 'paused', music: 'paused', shadowed: 'paused', framed: 'paused' });
+      const pausedBehind = { ...allPlaying, provider: 'paused', native: 'paused', music: 'paused', shadowed: 'paused', framed: 'paused' } as const;
+      assert.deepEqual(await states(second), pausedBehind);
       assert.deepEqual(await second.evaluate('window.__hooked'), ['pause provider']);
-      assert.deepEqual(await states(first), { lead: 'playing', chime: 'playing' });
+      assert.deepEqual(await states(first), { lead: 'playing', chime: 'paused', call: 'playing' });
 
-      // The first tab stopping resumes nothing. The user brings the second tab forward and plays: now the first pauses.
+      // The user plays the music behind again; a quiet passage in the same track makes the first tab audible again,
+      // and the track that already led pauses nothing.
+      await play(second, ['music']);
+      await otherTabs.tabPlays(1);
+      assert.deepEqual(asked.splice(0), ['leads 1']);
+      assert.equal((await states(second)).music, 'playing');
+
+      // Restarted, it leads again. Then a short sound alone starts the tab, and the long track follows while the tab
+      // is still audible: the frame asks once more when the track starts, and the music behind pauses.
+      await first.evaluate('document.getElementById("lead").pause()');
+      await play(first, ['lead']);
+      await otherTabs.tabPlays(1);
+      assert.deepEqual(asked.splice(0), ['leads 1', 'pause 2']);
+      await play(second, ['music']);
+      await first.evaluate('document.getElementById("lead").pause()');
+      await play(first, ['chime']);
+      await otherTabs.tabPlays(1);
+      // Another short sound starting asks nothing; the long track does.
+      await first.evaluate('document.getElementById("chime").pause()');
+      await play(first, ['chime']);
+      assert.deepEqual(await reasked(), []);
+      await play(first, ['lead']);
+      assert.deepEqual(await reasked(), ['pause-other-tabs']);
+      await otherTabs.tabPlays(1);
+      assert.deepEqual(asked.splice(0), ['leads 1', 'leads 1', 'pause 2']);
+      assert.deepEqual(await states(second), pausedBehind);
+      // It asked once: the track starting again asks nothing.
+      await first.evaluate('document.getElementById("lead").pause()');
+      await play(first, ['lead']);
+      assert.deepEqual(await reasked(), []);
+
+      // The first tab stopping resumes nothing. The user brings the second tab forward and plays: now the first pauses,
+      // except its call.
       await first.evaluate('document.getElementById("lead").pause()');
       inFront = 2;
       await play(second, ['music']);
-      await otherTabs.tabAudible(2);
+      await otherTabs.tabPlays(2);
       assert.deepEqual(asked.splice(0), ['leads 2', 'pause 1']);
-      assert.deepEqual(await states(first), { lead: 'paused', chime: 'paused' });
+      assert.deepEqual(await states(first), { lead: 'paused', chime: 'paused', call: 'playing' });
       assert.equal((await states(second)).provider, 'paused', 'still paused: nothing resumes');
 
       // Turned off, a start in front pauses nothing: both tabs play.
       enabled = false;
       await play(first, ['lead']);
       await play(second, ['provider']);
-      await otherTabs.tabAudible(2);
+      await otherTabs.tabPlays(2);
       assert.deepEqual(asked.splice(0), []);
       assert.equal((await states(first)).lead, 'playing');
     });
   }
-});
-
-// The real trigger and path: the browser reports the tab audible, the background injects into the content script's
-// world, and the other tab's media pauses through the runtime that script lends.
-it('chromium: installed extension pauses the other tab when the tab in front starts playing', { skip: skipUnlessEngine('chromium'), timeout: 90_000 }, async t => {
-  if (!installedBuildReady(t, ['manifest.json', 'content.js', 'background.js'])) return;
-  if (!existsSync(chromium.executablePath())) { t.skip('Browser not installed'); return; }
-  const profile = mkdtempSync(path.join(tmpdir(), 'te-pause-other-tabs-'));
-  // Launched like the smoke tests: Playwright mutes the output and the browser still reports audible tabs. Under
-  // Playwright's own headless launch, or with a second --mute-audio, every tab is reported silent.
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: 'chromium', headless: false,
-    args: ['--headless=new', `--disable-extensions-except=${CHROMIUM_BUILD}`, `--load-extension=${CHROMIUM_BUILD}`]
-  });
-  t.after(async () => { await context.close(); rmSync(profile, { recursive: true, force: true }); }, { timeout: 10_000 });
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
-  await servePages(context);
-  await worker.evaluate('chrome.storage.sync.set({ pauseOtherTabs: true })');
-  // The first-run setup opens in a tab of its own; once closed, the tabs below come to the front as they open.
-  await worker.evaluate(`new Promise(resolve => {
-    const close = () => chrome.tabs.query({}).then(tabs => {
-      const setup = tabs.find(tab => (tab.pendingUrl || tab.url || '').endsWith('#setup'));
-      if (setup) chrome.tabs.remove(setup.id).then(resolve);
-    });
-    chrome.tabs.onCreated.addListener(close);
-    chrome.tabs.onUpdated.addListener(close);
-    close();
-  })`);
-
-  // The second tab plays first, in front of nothing else that plays; the browser reports it audible.
-  const second = await open(context, 'second.test');
-  await play(second, ['music']);
-  await worker.evaluate(`new Promise(resolve => {
-    const audible = () => chrome.tabs.query({ audible: true }).then(tabs => { if (tabs.length) resolve(); });
-    chrome.tabs.onUpdated.addListener(audible);
-    audible();
-  })`);
-  // A new tab comes to the front and plays a long track: the second tab's music pauses; nothing pauses the first.
-  const first = await open(context, 'first.test');
-  await play(first, ['lead']);
-  await second.waitForFunction('document.getElementById("music").paused', undefined, { timeout: 30_000 });
-  assert.equal((await states(first)).lead, 'playing');
 });

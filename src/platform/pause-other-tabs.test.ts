@@ -53,10 +53,10 @@ it('is off by default and while off asks no page anything', async () => {
   assert.equal(resolvePauseOtherTabs(true), true);
   const { state, owner } = browser({ front: 1, audible: [{ id: 1 }, { id: 2 }] });
   state.leads.set(1, [true]);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(state.calls, ['enabled'], 'off: the setting is the only thing read');
   state.stored[PAUSE_OTHERS_STORAGE_KEY] = false;
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(pageWork(state.calls), []);
 });
 
@@ -67,18 +67,18 @@ it('the front tab starting to play pauses every other tab playing sound, never i
   });
   // A page answers per frame: an iframe that plays is enough.
   state.leads.set(1, [false, true]);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(pageWork(state.calls), ['leads 1', 'pause 2', 'pause 4']);
 });
 
 it('a background tab starting to play, by itself or in an unfocused window, pauses nothing', async () => {
   const { state, owner } = browser({ enabled: true, front: 1, audible: [{ id: 1 }, { id: 2 }] });
   state.leads.set(2, [true]);
-  await owner.tabAudible(2);
+  await owner.tabPlays(2);
   assert.deepEqual(pageWork(state.calls), [], 'the tab in front keeps playing');
   // No window was focused yet, or the focused one has no tab.
   state.front = undefined;
-  await owner.tabAudible(2);
+  await owner.tabPlays(2);
   assert.deepEqual(pageWork(state.calls), []);
 });
 
@@ -86,17 +86,17 @@ it('a muted front tab, a hidden page, a short sound or no page answer pauses not
   const { state, owner } = browser({ enabled: true, front: 1, audible: [{ id: 1 }, { id: 2 }] });
   state.mutedFront = true;
   state.leads.set(1, [true]);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(pageWork(state.calls), [], 'the user muted the tab in front');
   state.mutedFront = false;
   // `frameMedia` answers false for a hidden page and for sounds shorter than SHORT_SOUND_SECONDS.
   state.leads.set(1, [false, false]);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   // Pages the extension cannot run in (browser pages, other extensions' pages) give no answers.
   state.leads.set(1, []);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   state.closed.add(1);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(paused(state.calls), []);
 });
 
@@ -104,7 +104,7 @@ it('only a frame answering exactly true counts', async () => {
   const { state, owner } = browser({ enabled: true, front: 1, audible: [{ id: 1 }, { id: 2 }] });
   for (const answer of ['true', 1, {}, [true], null, undefined]) {
     state.leads.set(1, [answer]);
-    await owner.tabAudible(1);
+    await owner.tabPlays(1);
   }
   assert.deepEqual(paused(state.calls), []);
 });
@@ -113,11 +113,11 @@ it('a setting turned off or a tab switch while the page answered stops the pause
   const { state, owner } = browser({ enabled: true, front: 1, audible: [{ id: 1 }, { id: 2 }] });
   state.leads.set(1, [true]);
   state.whileAnswering = () => { state.stored[PAUSE_OTHERS_STORAGE_KEY] = false; };
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(paused(state.calls), []);
   state.stored[PAUSE_OTHERS_STORAGE_KEY] = true;
   state.whileAnswering = () => { state.front = 2; };
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(paused(state.calls), [], 'the user moved to tab 2 before tab 1 answered');
 });
 
@@ -125,7 +125,7 @@ it('a tab closed since the browser listed it does not stop the others', async ()
   const { state, owner } = browser({ enabled: true, front: 1, audible: [{ id: 1 }, { id: 2 }, { id: 3 }] });
   state.leads.set(1, [true]);
   state.closed.add(2);
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(paused(state.calls), [2, 3]);
 });
 
@@ -134,16 +134,16 @@ it('reports are judged one after another, each against the tab in front at its t
   state.leads.set(1, [true]);
   state.leads.set(2, [true]);
   // Tab 1 was in front when it started; the user moved to tab 2, which started too, before tab 1's turn.
-  const first = owner.tabAudible(1);
-  const second = owner.tabAudible(2);
+  const first = owner.tabPlays(1);
+  const second = owner.tabPlays(2);
   await Promise.all([first, second]);
   assert.deepEqual(pageWork(state.calls), ['leads 2', 'pause 1']);
   // A failing browser query ends that report only; the next one is judged as usual.
   state.front = 1;
   state.failAudible = true;
-  await assert.rejects(owner.tabAudible(1), /query failed/);
+  await assert.rejects(owner.tabPlays(1), /query failed/);
   state.failAudible = false;
-  await owner.tabAudible(1);
+  await owner.tabPlays(1);
   assert.deepEqual(paused(state.calls), [1, 2]);
 });
 

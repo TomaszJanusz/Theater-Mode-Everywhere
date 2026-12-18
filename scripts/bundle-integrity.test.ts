@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  assertBackgroundScriptLoading, assertNoScriptLoader, assertScopedScript, assertSelfContainedScript, assertWebAccessible
+  assertBackgroundScriptLoading, assertScopedScript, assertScriptingInventory, assertSelfContainedScript, assertWebAccessible
 } from './bundle-integrity';
 
 const requireFromVite = createRequire(path.resolve(__dirname, '../node_modules/vite/package.json'));
@@ -119,11 +119,33 @@ it('makes the echo-reduction worklet and its DSP the only web-accessible code, u
   ] as const) assert.throws(() => assertWebAccessible(rules), reason);
 });
 
-it('loads no script at run time: providers come from the manifest, and scripting only runs a function', () => {
-  assert.doesNotThrow(() => assertNoScriptLoader('background.js', 'chrome.scripting.executeScript({target:{tabId:t,allFrames:!0},func:$t,args:[e,10,n]})'));
-  for (const source of [
-    'chrome.scripting.registerContentScripts([{id:"soop",matches:["*://*.sooplive.co.kr/*"],js:["providers/soop/isolated.js"]}])',
-    'browser.scripting.updateContentScripts([])',
-    'chrome.scripting.executeScript({target:{tabId:t},files:["providers/soop/isolated.js"]})'
-  ]) assert.throws(() => assertNoScriptLoader('background.js', source), /providers load from the manifest/);
+it('scripting only runs one function in the isolated world: an exact inventory of packaged code', () => {
+  const call = (options: string) => `chrome.scripting.executeScript(${options}).then(r=>r)`;
+  const injects = '{target:{tabId:t,allFrames:!0},func:Gt,args:zt(e),injectImmediately:!0}';
+  const packaged = (background: string, others: Record<string, string> = {}) => new Map(Object.entries({
+    'background.js': `import{a as q}from"./assets/chunk.js";${background}`,
+    'assets/chunk.js': 'export const a={files:["unrelated"]};',
+    // The privacy notice in Settings names the permission in prose.
+    'assets/options.js': 'const n="- **scripting:** only with Pause other tabs on";',
+    'content.js': '(()=>{const o={files:1};o.files})();',
+    ...others
+  }));
+  assert.doesNotThrow(() => assertScriptingInventory(packaged(call(injects))));
+  for (const [scripts, reason] of [
+    // A loader in the page's world, a file loader, shorthand or computed, and an options object that is not literal.
+    [packaged(call(injects.replace('}', '},world:"MAIN"'))), /only run a function in the isolated world/],
+    [packaged(call('{target:{tabId:t},files:["providers/soop/isolated.js"]}')), /only run a function in the isolated world/],
+    [packaged(`const target={tabId:t},files=["p.js"];${call('{target,files}')}`), /only run a function in the isolated world/],
+    [packaged(call('{target:{tabId:t},["files"]:["p.js"]}')), /only run a function in the isolated world/],
+    [packaged(call('o')), /only run a function in the isolated world/],
+    // A function that imports a packaged file, in background.js or in a chunk it imports.
+    [packaged(`const Gt=()=>import("./providers/soop/isolated.js");${call(injects)}`), /background.js imports code at run time/],
+    [packaged(call(injects), { 'assets/chunk.js': 'export const a=()=>import("../providers/soop/isolated.js");' }), /assets\/chunk.js imports code at run time/],
+    // Any other use: registering scripts, another name for the API, or another file.
+    [packaged(`${call(injects)};chrome.scripting.registerContentScripts([])`), /Only background.js may use scripting, once/],
+    [packaged(`const{scripting:s}=chrome;s.executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged(`chrome["scripting"].executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged(`browser.scripting.executeScript(${injects})`), /only as chrome.scripting.executeScript/],
+    [packaged('', { 'content.js': call(injects) }), /Only background.js may use scripting, once/]
+  ] as const) assert.throws(() => assertScriptingInventory(scripts), reason);
 });
