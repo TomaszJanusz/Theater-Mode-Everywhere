@@ -1,7 +1,7 @@
 import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
-import { registeredHostPlayback } from '../providers/runtime-registration';
+import { registeredHostPlayback, registeredHostVolume } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
 import { serviceAutoEnabled } from '../providers/settings-values';
 import { saveAutoTheaterEnabled } from './auto-theater-settings';
@@ -298,7 +298,7 @@ let removeWasmCatcher: (() => void) | null = null;
 
 function sessionSurface(): PlaybackSurface | null {
   if (providerPlayback && session.element === providerPlayback.surface.element) return providerPlayback.surface;
-  if (session.element instanceof HTMLVideoElement) return nativePlaybackSurface(session.element);
+  if (session.element instanceof HTMLVideoElement) return nativePlaybackSurface(session.element, registeredHostVolume);
   return null;
 }
 
@@ -2041,7 +2041,7 @@ function initialize(): void {
           preventDefault: () => {},
           stopPropagation: () => {},
           stopImmediatePropagation: () => {}
-        } as KeyboardEvent, nativePlaybackSurface(video));
+        } as KeyboardEvent, nativePlaybackSurface(video, registeredHostVolume));
       }
     } else if (envelope.type === 'PLAYLIST_NAV_QUERY' && fromChild) {
       const actions = findPlaylistActions(document);

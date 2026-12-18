@@ -13,7 +13,7 @@ import type { MediaProbeSnapshot } from '../media-features/probe';
 import type { MediaProviderId } from '../media-features/provider-flags';
 import type { HostCaptionLayoutSource, MediaFeaturesAdapter, TimelineMarkerSource } from '../media-features/types';
 import type { NavigationObserver } from '../platform/navigation-visit';
-import type { PlaybackSurface } from '../playback-surface';
+import type { PlaybackSurface, VolumeTarget } from '../playback-surface';
 import type { PlaylistAction, PlaylistDirection } from '../playlist-nav';
 import type { MediaSeekDetail } from '../protocol/media-seek';
 
@@ -132,6 +132,13 @@ type IsolatedOnlyHooks = {
   serviceActions?: (options: ServiceActionOptions) => ServiceActionSource;
   /** A host player that is not a `<video>`: its target, session and frame. */
   playback?: ProviderPlayback;
+  /**
+   * The volume and mute of the host player that owns `video`, for a host that keeps its own level and applies it to
+   * the element itself (YouTube, on every new video and scaled during ads). The theater's volume, mute and boost read
+   * and write it instead of the element, so the host adopts the level. It must act on the element itself whenever
+   * the host player cannot be reached.
+   */
+  hostVolume?(video: HTMLVideoElement): VolumeTarget;
   navigation?: {
     /** Scopes the host's controls to the player holding the video; without it every control on the page counts. */
     playerSelector?: string;

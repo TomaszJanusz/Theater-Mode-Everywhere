@@ -125,7 +125,9 @@ export function createVolumeControl(options: VolumeControlOptions): VolumeContro
     updateIcon();
     updateSlider();
   };
-  paint();
+  // The level kept on the element may predate this control: the host can change the volume while no control listens
+  // (between videos, outside theater).
+  sync();
 
   scope.listen(window, 'theater-everywhere-boost-ready' as keyof WindowEventMap, paint);
   scope.add(options.onCeilingChange(() => {
@@ -154,15 +156,11 @@ export function createVolumeControl(options: VolumeControlOptions): VolumeContro
   bindVolumeWheel(control, options);
 
   function sync(): void {
-    if (video.muted) {
-      slider.value = '0';
-    } else if (video.logicalVolume !== undefined && video.logicalVolume > 1.0 && video.volume === 1.0) {
-      slider.value = String(video.logicalVolume);
-      options.rememberAudible(video.logicalVolume);
-    } else {
-      video.logicalVolume = video.volume;
-      slider.value = String(video.volume);
-      options.rememberAudible(video.volume);
+    // Muted, the slider reads 0 and the level waits for unmuting; a boost above 100% keeps the media at 100%.
+    if (!video.muted) {
+      const boosted = (video.logicalVolume ?? 0) > 1 && video.volume === 1;
+      if (!boosted) video.logicalVolume = video.volume;
+      options.rememberAudible(video.logicalVolume ?? video.volume);
     }
     paint();
   }

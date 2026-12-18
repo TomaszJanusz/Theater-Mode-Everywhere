@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After leaving theater mode on YouTube, YouTube's own player controls fit the player again when fullscreen was switched on or off in theater mode, including when leaving theater mode from fullscreen: the chapters on the progress bar stay on one line, and the settings menu opens at its full height instead of as a thin strip.
 - On Twitch, opening another live channel or following a raid in theater mode now shows the new stream's title in the title row. Before, it could keep the previous stream's title for a moment and then stay empty.
 - On bilibili.com (CN), when bilibili moves on to the next video by itself in theater mode, the title row now names that video instead of keeping the previous video's title.
+- On YouTube, the volume set in theater mode is now YouTube's own volume: it stays when YouTube starts another video (autoplay, a playlist item, a recommendation), and the volume slider and mute follow YouTube's player, also during ads, which YouTube plays quieter. Before, the next video went back to YouTube's earlier volume while the slider still showed the new one. Leaving theater mode keeps the volume; a new YouTube tab starts at the volume last set with YouTube's own controls.
 
 ## [2.1.0] - 2026-11-02
 
