@@ -280,6 +280,11 @@ export type ProviderServices = {
     parseCaptionPayload: typeof parseCaptionPayload;
     /** Discovery helpers also bundled by providers read the document runtime's registered standby containers. */
     standbyVideoSelector?(): string;
+    /**
+     * The registered providers' play/pause (`ProviderHooks.hostPlayback`), for the code the background runs in the page
+     * to pause other tabs (`platform/pause-other-tabs.ts`), which shares this world but not this runtime's modules.
+     */
+    hostPlayback?(action: 'play' | 'pause', video: HTMLVideoElement): boolean;
   };
   main: {
     /** Page-owned media download, marked as the extension's own so the harvest observers skip it. */
