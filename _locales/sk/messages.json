@@ -278,7 +278,7 @@
     "message": "Pozastaviť ostatné karty"
   },
   "pauseOtherTabsDescription": {
-    "message": "Keď na karte, ktorú práve používate, začne hrať video alebo audio so zvukom, pozastaví sa prehrávanie so zvukom na ostatných kartách a v ostatných oknách. Zostane pozastavené, kým ho znova nespustíte."
+    "message": "Keď na karte, ktorú práve používate, začne hrať video alebo audio so zvukom, pozastaví sa prehrávanie so zvukom na ostatných kartách a v ostatných oknách vrátane hudby, v režime kina aj mimo neho, aj na vylúčených weboch. Hovory pokračujú. Zvuk, ktorý stránka neprehráva prvkom videa alebo audia, ako v niektorých hrách, sa nerozpozná. Pozastavené prehrávanie zostane pozastavené, kým ho znova nespustíte."
   },
   "richTheaterExperienceTitle": {
     "message": "Rich Theater Experience (experimentálne)"

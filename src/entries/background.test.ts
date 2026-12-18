@@ -452,7 +452,7 @@ it('keeps the sleep timer in session storage, wakes by alarm and tells every tab
 it('pauses other tabs only for the tab in front starting to play, and only with the setting on', async () => {
   type TabUpdate = (tabId: number, changeInfo: object, tab: object) => void;
   type Message = (message: unknown, sender: object, reply: () => void) => boolean;
-  type Injection = { target: object; func: unknown; args: unknown[]; injectImmediately?: boolean };
+  type Injection = { target: object; func: unknown; args: [string, { until: number }]; injectImmediately?: boolean };
   let updated!: TabUpdate, message!: Message;
   const sync: Record<string, unknown> = {};
   const reads: string[] = [];
@@ -462,22 +462,24 @@ it('pauses other tabs only for the tab in front starting to play, and only with 
   const paused = () => new Promise<void>(resolve => { pauses.push(resolve); });
   const settingRead = new Promise<void>(resolve => { readSetting = resolve; });
   runInNewContext(bundle, {
-    console,
+    console, setTimeout, clearTimeout,
     chrome: {
       ...quiet,
       tabs: {
         onActivated: ignore, onUpdated: { addListener(fn: TabUpdate) { updated = fn; } },
         async query(info: object) {
           reads.push(`query ${JSON.stringify(info)}`);
-          return 'audible' in info ? [{ id: 1 }, { id: 2 }, { id: 3, mutedInfo: { muted: true } }] : [{ id: 1 }];
+          return 'audible' in info ? [{ id: 1 }, { id: 2 }, { id: 3, mutedInfo: { muted: true } }] : [{ id: 1, audible: true }];
         }
       },
       scripting: {
-        async executeScript({ target, func, args, injectImmediately }: Injection) {
+        async executeScript({ target, func, args: [task, { until, ...page }], injectImmediately }: Injection) {
           assert.equal(typeof func, 'function');
-          injected.push(JSON.stringify({ target, args, injectImmediately }));
-          if (args[0] === 'pause') pauses.shift()?.();
-          return [{ frameId: 0, result: args[0] === 'leads' ? true : 1 }];
+          // Each tab's frames get two seconds to answer, after which they do nothing.
+          assert.ok(until > Date.now() && until <= Date.now() + 2_000, `answering until ${until}`);
+          injected.push(JSON.stringify({ target, args: [task, page], injectImmediately }));
+          if (task === 'pause') pauses.shift()?.();
+          return [{ frameId: 0, result: task === 'leads' ? true : 1 }];
         }
       },
       storage: {

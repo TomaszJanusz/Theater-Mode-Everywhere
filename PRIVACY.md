@@ -36,7 +36,7 @@ These use `storage.sync`. If browser sync is enabled, settings — including exc
 ## Permissions
 
 - **storage:** save the settings and flags described above.
-- **tabs:** read tab addresses for website exclusions, popup status and background toolbar-icon updates.
+- **tabs:** read tab addresses for website exclusions, popup status and background toolbar-icon updates; with Pause other tabs on, read which tab is active and which tabs play sound or are muted.
 - **scripting:** only with Pause other tabs on, run the extension's own code in the tab that starts playing sound and in the tabs already playing sound, to check and pause their media.
 - **Access to all websites (`<all_urls>`):** detect and enhance video players on arbitrary sites and in frames, with content scripts in the page and extension worlds; request the service resources described above.
 - **theme (Firefox only):** read browser theme colors so the extension interface can match them.

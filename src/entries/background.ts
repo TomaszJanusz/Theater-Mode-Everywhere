@@ -66,8 +66,8 @@ const otherTabs = createPauseOtherTabs({
   frontTab: async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0],
   audibleTabs: () => chrome.tabs.query({ audible: true }),
   // Immediately: a frame still loading would otherwise hold the pause, and the queue behind it, until it loads.
-  inFrames: async (tabId: number, task: FrameMediaTask) => (await chrome.scripting.executeScript({
-    target: { tabId, allFrames: true }, func: frameMedia, args: frameMediaArgs(task), injectImmediately: true
+  inFrames: async (tabId: number, task: FrameMediaTask, until: number) => (await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, func: frameMedia, args: frameMediaArgs(task, until), injectImmediately: true
   })).map(frame => frame.result)
 });
 
@@ -252,8 +252,8 @@ chrome.runtime.onMessage.addListener((message: any, _sender: chrome.runtime.Mess
     return true;
   }
   if (message?.action === PAUSE_OTHER_TABS_ACTION) {
-    // Sent by `frameMedia`, which runs only in this extension's isolated world; the tab is judged afresh as on an
-    // audible report, so a page can at most have the background look at it again.
+    // Sent by `frameMedia`, which runs only in this extension's isolated world, when long media starts with sound where
+    // it acted. The tab is judged afresh as on an audible report, so a page can at most have the background look again.
     const tabId = _sender.tab?.id;
     if (_sender.id === chrome.runtime.id && tabId !== undefined) {
       otherTabs.tabPlays(tabId).catch(error => console.error('[Theater Everywhere] Could not pause other tabs:', error));

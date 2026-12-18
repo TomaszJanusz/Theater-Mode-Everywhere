@@ -284,7 +284,7 @@
     "message": "Metti in pausa le altre schede"
   },
   "pauseOtherTabsDescription": {
-    "message": "Quando nella scheda che stai usando inizia la riproduzione di un video o di un contenuto audio con il sonoro, la riproduzione con il sonoro nelle altre schede e finestre viene messa in pausa. Resta in pausa finché non la riavvii."
+    "message": "Quando nella scheda che stai usando inizia la riproduzione di un video o di un contenuto audio con il sonoro, ciò che suona nelle altre schede e finestre viene messo in pausa, musica compresa, in modalità cinema o no, anche sui siti web esclusi. Le chiamate continuano. Il suono che una pagina non riproduce con un elemento video o audio, come in alcuni giochi, non viene rilevato. Ciò che è in pausa resta in pausa finché non lo riavvii."
   },
   "youtubeIntegrationTitle": {
     "message": "Integrazione YouTube"

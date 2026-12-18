@@ -50,8 +50,9 @@ type Signals = { pauseSmoke?: Array<(tabId: number, info: chrome.tabs.TabChangeI
 /**
  * Pause other tabs on the installed extension: the browser's own audible report, the injection into every tab, the
  * provider hook the injected function calls, and a frame asking again through the runtime. The tab behind plays first;
- * the tab in front starts with a short sound and a long track follows while the tab stays audible, so its music pauses
- * only once the frame asks again. The call keeps playing. Every wait is bounded and names its step.
+ * the tab in front starts with a short sound, which pauses nothing, and a long track follows while the tab stays
+ * audible, so the music behind pauses only once the frame asks again. The call keeps playing. Every wait is bounded
+ * and names its step.
  */
 export async function assertPauseOtherTabs(context: BrowserContext, origin: string): Promise<void> {
   await timeScenario('assertPauseOtherTabs', { syncWrites: 2 }, async () => {
@@ -86,6 +87,10 @@ export async function assertPauseOtherTabs(context: BrowserContext, origin: stri
       tabs.push(front);
       await front.goto(`${origin}/front`, { waitUntil: 'domcontentloaded' });
       await front.evaluate(FRONT);
+      // Two seconds into the 4 s sound the browser has long reported the tab audible, and the track is two seconds away.
+      await front.waitForFunction('document.getElementById("chime").currentTime > 2', undefined, { timeout: 20_000 })
+        .catch(() => fail('The short sound in front never played.'));
+      if (await behind.evaluate('document.getElementById("music").paused')) fail('A sound shorter than 10 seconds paused the music behind.');
       await behind.waitForFunction('document.getElementById("music").paused', undefined, { timeout: 30_000 })
         .catch(() => fail('Music in the tab behind kept playing after the long track started in front.'));
       if (await behind.evaluate('document.getElementById("call").paused')) fail('Pause other tabs paused a call.');

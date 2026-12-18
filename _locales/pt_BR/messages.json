@@ -284,7 +284,7 @@
     "message": "Pausar outras abas"
   },
   "pauseOtherTabsDescription": {
-    "message": "Quando um vídeo ou áudio começa a tocar com som na aba que você está usando, os que estão tocando com som nas suas outras abas e janelas são pausados. Eles continuam pausados até você reproduzi-los novamente."
+    "message": "Quando um vídeo ou áudio começa a tocar com som na aba que você está usando, o que está tocando com som nas suas outras abas e janelas é pausado, inclusive música, no modo cinema ou não, mesmo nos sites excluídos. Chamadas continuam. Sons que a página não toca por um elemento de vídeo ou áudio, como em alguns jogos, não são detectados. O que foi pausado continua pausado até você reproduzir de novo."
   },
   "youtubeIntegrationTitle": {
     "message": "Integração com o YouTube"

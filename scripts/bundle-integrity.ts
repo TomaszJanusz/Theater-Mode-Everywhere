@@ -93,15 +93,47 @@ export function assertAudioWorklet(dir: string): void {
 /** The options of the one `chrome.scripting.executeScript` call: a function, its arguments, its tab and frames. */
 const EXECUTE_SCRIPT_OPTIONS = ['args', 'func', 'injectImmediately', 'target'];
 
-/** Visits every node of a packaged script without recursion: minified code nests deeply. */
-function nodesOf(name: string, source: string): ts.Node[] {
+const parse = (name: string, source: string) => ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+
+/** Visits every node under `root` without recursion: minified code nests deeply. */
+function nodesOf(root: ts.Node): ts.Node[] {
   const nodes: ts.Node[] = [];
-  const stack: ts.Node[] = [ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)];
+  const stack = [root];
   for (let node = stack.pop(); node; node = stack.pop()) {
     nodes.push(node);
     ts.forEachChild(node, child => { stack.push(child); });
   }
   return nodes;
+}
+
+/** Binds a packaged script on its own, with neither the standard library nor its imports: only its own names resolve. */
+function checkerOf(file: ts.SourceFile): ts.TypeChecker {
+  const options: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, types: [] };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = requested => path.basename(requested) === path.basename(file.fileName) ? file : undefined;
+  return ts.createProgram({ rootNames: [file.fileName], options, host }).getTypeChecker();
+}
+
+/**
+ * `executeScript` sends only the source of `func`, so it may read nothing but its own names and the frame's globals.
+ * A bundler that moves a constant or helper it uses to module scope, or imports one, breaks it in every page without
+ * a build error: each name it reads must be declared inside it.
+ */
+function assertFuncSelfContained(file: ts.SourceFile, options: ts.ObjectLiteralExpression): void {
+  const checker = checkerOf(file);
+  const property = options.properties.find(option => propertyKey(option) === 'func');
+  const value = property && ts.isPropertyAssignment(property) ? property.initializer : undefined;
+  const declaration = value && ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : value;
+  const func = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration;
+  assert.ok(func && (ts.isFunctionDeclaration(func) || ts.isFunctionExpression(func) || ts.isArrowFunction(func)),
+    `chrome.scripting.executeScript must inject a function declared in background.js: ${property?.getText()}`);
+  const inside = (node: ts.Node) => node.pos >= func.pos && node.end <= func.end;
+  for (const node of nodesOf(func).filter(ts.isIdentifier)) {
+    const symbols = [checker.getSymbolAtLocation(node)];
+    if (ts.isShorthandPropertyAssignment(node.parent)) symbols.push(checker.getShorthandAssignmentValueSymbol(node.parent));
+    const outside = symbols.flatMap(symbol => symbol?.declarations ?? []).find(found => !inside(found));
+    assert.ok(!outside, `The function background.js injects reads ${node.text}, declared outside it: ${outside?.getText().slice(0, 120)}`);
+  }
 }
 
 const propertyKey = (property: ts.ObjectLiteralElementLike) =>
@@ -124,10 +156,11 @@ function importsOf(name: string, nodes: readonly ts.Node[]): { files: string[]; 
  * over every packaged script (path → source): `scripting` names code once, as background.js's
  * `chrome.scripting.executeScript` with exactly these options, which run one function in the isolated world: no
  * `files`, no `world`. Prose, such as the privacy notice in Settings, is text inside strings and does not count. The
- * function cannot load a packaged file either: neither background.js nor a chunk it imports imports code at run time.
+ * function reads only its own names, and cannot load a packaged file either: neither background.js nor a chunk it
+ * imports imports code at run time.
  */
 export function assertScriptingInventory(scripts: ReadonlyMap<string, string>): void {
-  const uses = [...scripts].filter(([, source]) => source.includes('scripting')).flatMap(([name, source]) => nodesOf(name, source)
+  const uses = [...scripts].filter(([, source]) => source.includes('scripting')).flatMap(([name, source]) => nodesOf(parse(name, source))
     .filter(node => (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'scripting')
     .map(node => ({ name, node, code: `${name}: ${node.parent.getText().slice(0, 120)}` })));
   assert.ok(uses.length === 1 && uses[0].name === 'background.js',
@@ -139,14 +172,16 @@ export function assertScriptingInventory(scripts: ReadonlyMap<string, string>): 
     && ts.isCallExpression(call) && call.expression === method && call.arguments.length === 1,
   `background.js may use scripting only as chrome.scripting.executeScript(options): ${code}`);
   const [options] = call.arguments;
-  assert.deepEqual(ts.isObjectLiteralExpression(options) ? options.properties.map(propertyKey).toSorted() : [options.getText()],
+  assert.ok(ts.isObjectLiteralExpression(options), 'chrome.scripting.executeScript may only run a function in the isolated world');
+  assert.deepEqual(options.properties.map(propertyKey).toSorted(),
     EXECUTE_SCRIPT_OPTIONS, 'chrome.scripting.executeScript may only run a function in the isolated world');
+  assertFuncSelfContained(node.getSourceFile(), options);
 
   const graph = ['background.js'];
   for (const name of graph) {
     const source = scripts.get(name);
     assert.ok(source !== undefined, `background.js imports ${name}, which is not packaged`);
-    const imports = importsOf(name, nodesOf(name, source));
+    const imports = importsOf(name, nodesOf(parse(name, source)));
     assert.ok(!imports.dynamic, `${name} imports code at run time; the background and the function it injects load nothing`);
     graph.push(...imports.files.filter(file => !graph.includes(file)));
   }
@@ -163,7 +198,7 @@ export function assertSelfContainedBundles(dir: string): void {
     assert.deepEqual(scripts, expected.toSorted(), 'Provider output inventory disagrees with manifest');
     assertWebAccessible(manifest.web_accessible_resources ?? []);
   }
-  const scripts = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.js'))
+  const scripts = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => /\.[cm]?js$/.test(file))
     .map(file => [file.split(path.sep).join('/'), fs.readFileSync(path.join(dir, file), 'utf8')] as const);
   assertScriptingInventory(new Map(scripts));
   assertAudioWorklet(dir);

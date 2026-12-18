@@ -284,7 +284,7 @@
     "message": "Mettre en pause les autres onglets"
   },
   "pauseOtherTabsDescription": {
-    "message": "Quand une vidéo ou un contenu audio démarre avec le son dans l’onglet que vous utilisez, la lecture avec le son est mise en pause dans vos autres onglets et fenêtres. Elle reste en pause jusqu’à ce que vous la relanciez."
+    "message": "Quand une vidéo ou un contenu audio démarre avec le son dans l’onglet que vous utilisez, ce qui est lu avec le son dans vos autres onglets et fenêtres est mis en pause, musique comprise, en mode cinéma ou non, même sur les sites exclus. Les appels continuent. Le son qu’une page ne joue pas par un élément vidéo ou audio, comme dans certains jeux, n’est pas détecté. Ce qui est en pause le reste jusqu’à ce que vous le relanciez."
   },
   "youtubeIntegrationTitle": {
     "message": "Intégration YouTube"
