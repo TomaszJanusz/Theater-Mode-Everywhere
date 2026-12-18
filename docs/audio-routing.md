@@ -58,7 +58,14 @@ be removed, only kept small:
   the budget on purpose.
 - **Dry and wet paths are not time-aligned.** Turning a stage on or off moves the
   sound by that stage's latency across the crossfade. In the same measurement, 115
-  changes of settings in a row left the delay where a fresh start has it.
+  changes of settings in a row left the delay where a fresh start has it. Echo
+  reduction lets its processor go when the media ends or empties and starts a fresh one
+  for a replay or the next media, so those cross over the same way. That includes media
+  that plays again before the fade-out from the end has finished: the old processor still
+  holds that end, and Firefox, which feeds an ended source no channels, never flushes it.
+  A pause keeps the processor and resumes without a crossfade. A stage that comes on
+  while its context is suspended keeps its hold and ramp in audio time, so they play out
+  after the resume.
 - **Firefox lands elsewhere after a short pause.** In Firefox 155 on Linux with a
   PulseAudio null sink, a routed element that was paused for less than about 8 s
   resumed 0 to 21 ms later than before; after a longer pause it returned within 5 ms.

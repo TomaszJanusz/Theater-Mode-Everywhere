@@ -4,21 +4,26 @@ import { describe, it, type TestContext } from 'node:test';
 
 import { chromium, firefox, type Page } from 'playwright';
 
-import { fixtureDataUrl, installRuntime, openWatchPage } from '../test-utils/audio-runtime-harness';
+import { AUDIO_RUNTIME_BUNDLE, fixtureDataUrl, installRuntime, openWatchPage } from '../test-utils/audio-runtime-harness';
 import { nativeAudioLaunchOptions, requireAudioSink } from '../test-utils/audio-sink';
+import { ECHO_CHAIN_BUNDLE, serveEchoWorklet } from '../test-utils/echo-worklet-server';
 import { sharedTestBrowser } from '../test-utils/test-browser';
 import { testEngines } from '../test-utils/test-engines';
+
+import type { EchoLoader } from './echo-reduction';
 
 // The native lane: real Web Audio, real playback and a real output device. Keep it
 // small. The suspend/resume/retire rules run in node (media-audio-lifecycle.test.ts)
 // and the DOM wiring against a controlled context in
 // media-audio-runtime-wiring.browser.test.ts; this file proves that the real browsers
-// honour them and that the effects are audible in the spectrum.
+// honour them, that the effects are audible in the spectrum and that echo reduction
+// leaves no gap across a real pause or a replay.
 const VOD = fixtureDataUrl('vod.webm');
 const TONE = fixtureDataUrl('tone.webm');
+const echoServer = serveEchoWorklet();
 
 type NativeProbe = {
-  contexts: AudioContext[]; sources: string[]; gains: GainNode[]; outputs: AudioNode[]; ready: number;
+  contexts: AudioContext[]; sources: string[]; sourceNodes: AudioNode[]; gains: GainNode[]; outputs: AudioNode[]; ready: number;
   analysers?: AnalyserNode[];
 };
 declare global {
@@ -30,7 +35,7 @@ const engines = { chromium, firefox };
 /** Records the runtime's contexts, sources, gains and the nodes it connects to the destination. */
 async function observeAudio(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const probe = window.nativeAudioProbe = { contexts: [], sources: [], gains: [], outputs: [], ready: 0 } as NativeProbe;
+    const probe = window.nativeAudioProbe = { contexts: [], sources: [], sourceNodes: [], gains: [], outputs: [], ready: 0 } as NativeProbe;
     const NativeAudioContext = window.AudioContext;
     window.AudioContext = class extends NativeAudioContext {
       constructor() {
@@ -39,7 +44,9 @@ async function observeAudio(page: Page): Promise<void> {
       }
       override createMediaElementSource(media: HTMLMediaElement): MediaElementAudioSourceNode {
         probe.sources.push(media.id);
-        return super.createMediaElementSource(media);
+        const source = super.createMediaElementSource(media);
+        probe.sourceNodes.push(source);
+        return source;
       }
       override createGain(): GainNode {
         const gain = super.createGain();
@@ -295,6 +302,157 @@ for (const engine of testEngines()) {
         assert.ok(Math.abs(reset[channel][hz] - plain[channel][hz]) < 1, `neutral settings restore ${channel} ${hz} Hz`);
       }
       assert.ok(reset.left[440] - reset.right[440] > 40, 'neutral settings restore the channel separation');
+    });
+
+    it('keeps echo reduction sounding through a pause and brings it back without a gap after a replay', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+      const context = await shared.newContext(t);
+      await requireAudioSink(context);
+      const page = await context.newPage();
+      // tsx names functions with a helper that only exists in node; the functions below run in the page.
+      await page.addInitScript('window.__name = target => target;');
+      await page.goto(`${echoServer.origin()}/`);
+      await page.evaluate(media => {
+        document.documentElement.classList.add('theater-everywhere-html-active');
+        document.body.innerHTML = '<video id="first" class="theater-everywhere-video-active"></video>';
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.src = media;
+        video.loop = true;
+      }, TONE);
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.readyState >= 1);
+      await observeAudio(page);
+      await page.addScriptTag({ content: ECHO_CHAIN_BUNDLE });
+      await page.addScriptTag({ content: AUDIO_RUNTIME_BUNDLE });
+      await page.evaluate(origin => {
+        const { EchoChain } = window as unknown as { EchoChain: { createEchoLoader(url: () => string): EchoLoader } };
+        window.AudioRuntime.installMediaAudioRuntime(EchoChain.createEchoLoader(() => `${origin}/probe/echo-reduction.js`));
+      }, echoServer.origin());
+      await page.evaluate(async () => { await document.querySelector<HTMLVideoElement>('#first')!.play(); });
+      await applyAudio(page, { theaterEcho: 'strong' });
+
+      type EchoStat = { id: number; processCalls: number; returnedFalse: number; stopped: boolean; hasDsp: boolean };
+      type Page_ = { __echo: { inspector: AudioWorkletNode; recorders: Record<'source' | 'output', AudioWorkletNode> } };
+      /** Asks the probe again on each answer, one question at a time so no answer is stale, until `predicate` holds. */
+      const untilEcho = (predicate: string) => page.evaluate(`new Promise(resolve => {
+        const { port } = window.__echo.inspector;
+        port.onmessage = event => { if ((${predicate})(event.data)) resolve(event.data); else port.postMessage('dump'); };
+        port.postMessage('dump');
+      })`) as Promise<EchoStat[]>;
+      const untilAudioTime = async (seconds: number) => {
+        const until = await page.evaluate(seconds => window.nativeAudioProbe.contexts[0].currentTime + seconds, seconds);
+        await page.waitForFunction(until => window.nativeAudioProbe.contexts[0].currentTime >= until, until);
+      };
+      const untilState = (state: AudioContextState) => page.waitForFunction(state => window.nativeAudioProbe.contexts[0].state === state, state);
+      const video = (action: 'play' | 'pause' | 'end' | 'replay') => page.evaluate(async action => {
+        const element = document.querySelector<HTMLVideoElement>('#first')!;
+        if (action === 'pause') return element.pause();
+        if (action === 'end') {
+          element.loop = false;
+          element.currentTime = Math.max(0, element.duration - 0.2);
+        }
+        if (action === 'replay') element.currentTime = 0;
+        await element.play();
+      }, action);
+
+      await untilState('running');
+      // Taps the element's own sound and the runtime's last node with recorders, in the module the stage loaded.
+      await page.evaluate(async origin => {
+        const probe = window.nativeAudioProbe;
+        const ctx = probe.contexts[0];
+        await ctx.audioWorklet.addModule(`${origin}/probe/echo-reduction.js`);
+        const tap = (node: AudioNode) => {
+          const recorder = new AudioWorkletNode(ctx, '__echoRecorder', { channelCountMode: 'explicit', channelCount: 1 });
+          const mute = ctx.createGain();
+          mute.gain.value = 0;
+          node.connect(recorder).connect(mute).connect(ctx.destination);
+          return recorder;
+        };
+        (window as unknown as Page_).__echo = {
+          inspector: new AudioWorkletNode(ctx, '__echoProbe'),
+          recorders: { source: tap(probe.sourceNodes[0]), output: tap(probe.outputs[0]) }
+        };
+      }, echoServer.origin());
+      await untilEcho('stats => stats.length === 1 && stats[0].hasDsp && stats[0].processCalls > 10');
+      await untilAudioTime(0.3);
+      type Quantum = [frame: number, peak: number, step: number];
+      const drain = (name: 'source' | 'output') => page.evaluate(name => new Promise<Quantum[]>(resolve => {
+        const recorder = (window as unknown as Page_).__echo.recorders[name];
+        recorder.port.onmessage = event => resolve(event.data as Quantum[]);
+        recorder.port.postMessage('drain');
+      }), name);
+      // Judge from here: turning effects on crossfades paths that are not time-aligned (docs/audio-routing.md).
+      await drain('source');
+      await drain('output');
+
+      // Two real pauses: the context suspends with the processor, which keeps its DSP and is not called meanwhile.
+      const resumes: number[] = [];
+      for (let pause = 0; pause < 2; pause++) {
+        await video('pause');
+        await untilState('suspended');
+        // The stage has handled the pause by the time the context reports 'suspended'.
+        const paused = await untilEcho('stats => true');
+        assert.deepEqual(paused.map(({ stopped, hasDsp }) => ({ stopped, hasDsp })), [{ stopped: false, hasDsp: true }], 'a pause keeps the processor');
+        assert.equal((await untilEcho('stats => true'))[0].processCalls, paused[0].processCalls, 'a suspended context does not call it');
+        resumes.push(await page.evaluate(() => Math.round(window.nativeAudioProbe.contexts[0].currentTime * window.nativeAudioProbe.contexts[0].sampleRate)));
+        await video('play');
+        await untilState('running');
+        await untilAudioTime(0.4);
+        const playing = await untilEcho('stats => true');
+        assert.equal(playing.length, 1, 'a resume starts no fresh processor');
+        assert.ok(playing[0].processCalls > paused[0].processCalls, 'the same processor carries on after the resume');
+      }
+
+      // The end lets it go; a replay starts a fresh one, which answers while the context still resumes.
+      const ending = await page.evaluate(() => Math.round(window.nativeAudioProbe.contexts[0].currentTime * window.nativeAudioProbe.contexts[0].sampleRate));
+      await video('end');
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended);
+      await untilState('suspended');
+      await untilEcho('stats => stats.length === 1 && stats[0].stopped && !stats[0].hasDsp');
+      const replay = await page.evaluate(() => Math.round(window.nativeAudioProbe.contexts[0].currentTime * window.nativeAudioProbe.contexts[0].sampleRate));
+      await video('replay');
+      await untilState('running');
+      await untilEcho('stats => stats.length === 2 && stats[1].hasDsp && stats[1].processCalls > 10');
+      await untilAudioTime(0.4);
+
+      const source = new Map((await drain('source')).map(quantum => [quantum[0], quantum]));
+      const output = await drain('output');
+      // The tone fixture's left channel peaks near 0.45 and moves at most about 0.02 between samples. A gap
+      // reads 0; Strong's -10 dB floor alone keeps the output above 0.12.
+      const SOUND = 0.1;
+      const SMOOTH = 0.05;
+      const GAP = 0.05;
+      const steady = (from: number, to: number) => {
+        for (let frame = from; frame <= to; frame += 128) {
+          const quantum = source.get(frame);
+          if (!quantum || quantum[1] < SOUND || quantum[2] > SMOOTH) return false;
+        }
+        return true;
+      };
+      const onset = [...source.values()].find(([frame, peak]) => frame >= replay && peak >= SOUND)?.[0];
+      assert.ok(onset !== undefined, 'the replay sounds');
+      const gaps: string[] = [];
+      let checked = 0;
+      for (const [frame, peak, step] of output) {
+        // Through the processor kept over a pause, the output follows the element by its 896 frames and the
+        // limiter's look-ahead: wherever the element played steadily for the 2048 frames before, the output sounds.
+        // After the replay, the stage holds the dry path while the fresh processor warms up: the output sounds
+        // from 512 frames after the element does. The end itself, where the sound stops, is not judged.
+        const expected = frame < ending
+          ? steady(frame - 2048, frame - 128)
+          : frame >= onset + 512 && steady(onset + 128, frame);
+        if (!expected) continue;
+        checked++;
+        if (peak < GAP || step > 2 * SMOOTH) gaps.push(`frame ${frame}: peak ${peak.toFixed(3)}, step ${step.toFixed(3)}`);
+      }
+      assert.deepEqual(gaps, [], `the output has no gap or jump where the element played steadily (resumes at ${resumes.join(', ')}, replay at ${replay})`);
+      assert.ok(checked > 300, `enough of the recording was steady to judge (${checked} quanta)`);
+
+      await page.evaluate(() => {
+        const echo = (window as unknown as Page_).__echo;
+        echo.inspector.port.close();
+        for (const recorder of Object.values(echo.recorders)) recorder.port.close();
+        document.querySelector<HTMLVideoElement>('#first')!.remove();
+      });
+      await untilState('closed');
     });
   });
 }
