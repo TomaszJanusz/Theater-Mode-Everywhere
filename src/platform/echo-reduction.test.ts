@@ -228,6 +228,34 @@ describe('echo reduction stage', () => {
     stage.dispose();
   });
 
+  it('starts a fresh worklet for media that plays again before the fade-out from its end has finished', async () => {
+    const { loader, resolve } = deferred();
+    const { stage, reaches, audible } = setup(loader, 'running');
+    stage.set('strong');
+    resolve();
+    await flush();
+    const [first] = FakeWorkletNode.created;
+    first.reply(true);
+
+    // The next media starts before the suspend that would settle the fade-out has landed.
+    stage.setIdle(true);
+    assert.equal(first.closed, false, 'still fading out');
+    stage.setIdle(false);
+    // The old processor holds the end of the last media; reused, it would play that into the next one.
+    assert.equal(first.sent.at(-1), null);
+    assert.equal(first.closed, true);
+    assert.equal(reaches(first), false);
+    assert.equal(audible(), true, 'the dry path carries the next media meanwhile');
+    assert.equal(loader.calls, 2);
+    resolve();
+    await flush();
+    const [, second] = FakeWorkletNode.created;
+    second.reply(true);
+    assert.equal(second.sent.at(-1), 'strong');
+    assert.equal(reaches(second), true);
+    stage.dispose();
+  });
+
   it('reports a failed compile once and stays dry for good', async () => {
     const { loader, resolve } = deferred();
     const { stage, reaches, unavailable } = setup(loader);

@@ -388,13 +388,16 @@ for (const engine of testEngines()) {
       for (let pause = 0; pause < 2; pause++) {
         await video('pause');
         await untilState('suspended');
-        const paused = await untilEcho('stats => stats.length === 1 && !stats[0].stopped && stats[0].hasDsp');
+        // The stage has handled the pause by the time the context reports 'suspended'.
+        const paused = await untilEcho('stats => true');
+        assert.deepEqual(paused.map(({ stopped, hasDsp }) => ({ stopped, hasDsp })), [{ stopped: false, hasDsp: true }], 'a pause keeps the processor');
         assert.equal((await untilEcho('stats => true'))[0].processCalls, paused[0].processCalls, 'a suspended context does not call it');
         resumes.push(await page.evaluate(() => Math.round(window.nativeAudioProbe.contexts[0].currentTime * window.nativeAudioProbe.contexts[0].sampleRate)));
         await video('play');
         await untilState('running');
         await untilAudioTime(0.4);
-        const playing = await untilEcho('stats => stats.length === 1');
+        const playing = await untilEcho('stats => true');
+        assert.equal(playing.length, 1, 'a resume starts no fresh processor');
         assert.ok(playing[0].processCalls > paused[0].processCalls, 'the same processor carries on after the resume');
       }
 

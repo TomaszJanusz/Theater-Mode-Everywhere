@@ -136,6 +136,9 @@ export function echoStage(ctx: BaseAudioContext, support: EchoSupport | undefine
     setIdle(next: boolean) {
       if (idle === next) return;
       idle = next;
+      // Media that plays again before the fade-out from its end has finished gets a fresh processor: the old
+      // one still holds that end, and Firefox, which feeds an ended source no channels, never flushes it.
+      if (!next) fade.setActive(false, true);
       sync();
     },
     // Safe to repeat, and after a failure.

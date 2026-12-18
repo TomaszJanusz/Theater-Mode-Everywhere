@@ -25,8 +25,10 @@ type Dsp = {
 const QUANTUM = 128;
 
 /**
- * One processor serves one unbroken run of audio: the stage stops it whenever it disconnects it, and
- * starts a fresh one, so it never holds audio from before a break.
+ * One processor serves one media's run of audio, pauses included: a suspended context does not call it,
+ * and the resume continues the sound it holds. Without input (Firefox feeds an ended source no channels)
+ * it is not advanced and keeps what it holds, so the stage stops it when the media ends or empties or
+ * echo is turned off, and starts a fresh one for what plays next.
  */
 class EchoReductionProcessor extends AudioWorkletProcessor {
   private dsp: Dsp | null = null;
