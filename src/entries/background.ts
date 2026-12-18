@@ -11,6 +11,8 @@ import {
   removeLegacyYoutubeExclusion
 } from '../platform/legacy-youtube-exclusion';
 import { isAllowedBrokerFetchUrl, MAX_CAPTION_BYTES } from '../platform/media-url-policy';
+import { createPauseOtherTabs, frameMedia, frameMediaArgs, type FrameMediaTask } from '../platform/pause-other-tabs';
+import { PAUSE_OTHERS_STORAGE_KEY, resolvePauseOtherTabs } from '../platform/pause-other-tabs-settings';
 import { createSleepTimerOwner, sleepTimerReply } from '../platform/sleep-timer-owner';
 import {
   OBSOLETE_LOCAL_KEYS, OBSOLETE_LOCAL_PREFIX, OBSOLETE_SYNC_KEYS, PENDING_UPDATE_KEY,
@@ -58,9 +60,23 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   updateIconForTab(tabId, tab.url);
 });
 
+/** Settings → Features → Pause other tabs. The setting is read only when the front tab starts making sound. */
+const otherTabs = createPauseOtherTabs({
+  enabled: async () => resolvePauseOtherTabs((await chrome.storage.sync.get(PAUSE_OTHERS_STORAGE_KEY))[PAUSE_OTHERS_STORAGE_KEY]),
+  frontTab: async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0],
+  audibleTabs: () => chrome.tabs.query({ audible: true }),
+  inFrames: async (tabId: number, task: FrameMediaTask) => (await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, func: frameMedia, args: frameMediaArgs(task)
+  })).map(frame => frame.result)
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url || changeInfo.status === 'complete') {
     updateIconForTab(tabId, tab.url);
+  }
+  // A background tab starting to play is never a reason to pause another tab.
+  if (changeInfo.audible === true && tab.active) {
+    otherTabs.tabAudible(tabId).catch(error => console.error('[Theater Everywhere] Could not pause other tabs:', error));
   }
 });
 

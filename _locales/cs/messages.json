@@ -274,6 +274,12 @@
   "volumeBoostDescription": {
     "message": "Zesilte hlasitost až na 300 % pomocí Web Audio API. Při prvním vstupu do režimu kina se zapnutou funkcí se může krátce zobrazit indikátor načítání."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Pozastavit ostatní karty"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Když na kartě, kterou právě používáte, začne hrát video nebo audio se zvukem, pozastaví se přehrávání se zvukem na ostatních kartách a v ostatních oknech. Zůstane pozastavené, dokud ho znovu nespustíte."
+  },
   "richTheaterExperienceTitle": {
     "message": "Rich Theater Experience (experimentální)"
   },

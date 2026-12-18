@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Amplifiez le volume jusqu'à 300 % à l'aide de l'API Web Audio. Un court indicateur de chargement peut apparaître à la première activation du mode cinéma avec cette option."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Mettre en pause les autres onglets"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Quand une vidéo ou un contenu audio démarre avec le son dans l’onglet que vous utilisez, la lecture avec le son est mise en pause dans vos autres onglets et fenêtres. Elle reste en pause jusqu’à ce que vous la relanciez."
+  },
   "youtubeIntegrationTitle": {
     "message": "Intégration YouTube"
   },

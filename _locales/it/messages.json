@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Amplifica il volume fino al 300% utilizzando la Web Audio API. Un breve indicatore di caricamento potrebbe apparire la prima volta che si entra in modalità cinema con questa opzione attiva."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Metti in pausa le altre schede"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Quando nella scheda che stai usando inizia la riproduzione di un video o di un contenuto audio con il sonoro, la riproduzione con il sonoro nelle altre schede e finestre viene messa in pausa. Resta in pausa finché non la riavvii."
+  },
   "youtubeIntegrationTitle": {
     "message": "Integrazione YouTube"
   },

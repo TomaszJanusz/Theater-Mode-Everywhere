@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Amplifica el volumen hasta 300% con Web Audio API. Puede aparecer un breve indicador de carga la primera vez que entres en modo cine con esta opción activa."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Pausar otras pestañas"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Cuando un vídeo o audio empieza a reproducirse con sonido en la pestaña que estás usando, se pausan los que se reproducen con sonido en tus otras pestañas y ventanas. Siguen en pausa hasta que vuelvas a reproducirlos."
+  },
   "youtubeIntegrationTitle": {
     "message": "Integración de YouTube"
   },

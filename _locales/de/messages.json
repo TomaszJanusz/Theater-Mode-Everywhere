@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "Verstärke die Lautstärke mit der Web Audio API auf bis zu 300%. Beim ersten Aktivieren des Kinomodus kann kurz eine Ladeanzeige erscheinen."
   },
+  "pauseOtherTabsTitle": {
+    "message": "Andere Tabs pausieren"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "Startet im Tab, den du gerade nutzt, ein Video oder Audio mit Ton, werden Videos und Audio mit Ton in deinen anderen Tabs und Fenstern pausiert. Sie bleiben pausiert, bis du sie wieder abspielst."
+  },
   "youtubeIntegrationTitle": {
     "message": "YouTube-Integration"
   },

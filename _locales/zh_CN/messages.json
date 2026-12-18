@@ -280,6 +280,12 @@
   "volumeBoostDescription": {
     "message": "使用 Web Audio API 将音量放大到最高 300%。启用后首次进入剧场模式时，可能会短暂显示加载指示器。"
   },
+  "pauseOtherTabsTitle": {
+    "message": "暂停其他标签页"
+  },
+  "pauseOtherTabsDescription": {
+    "message": "当你正在使用的标签页开始有声播放视频或音频时，暂停其他标签页和窗口中正在有声播放的内容。它们会保持暂停，直到你再次播放。"
+  },
   "youtubeIntegrationTitle": {
     "message": "YouTube 集成"
   },

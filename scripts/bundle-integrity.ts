@@ -88,6 +88,16 @@ export function assertAudioWorklet(dir: string): void {
   assert.equal(sha256(fs.readFileSync(path.join(dir, ECHO_WASM_PATH))), committed, `${ECHO_WASM_PATH} differs from ${ECHO_DSP_BINARY}`);
 }
 
+/**
+ * Providers load from the manifest's static content scripts, never through a loader: no packaged script registers
+ * content scripts or injects script files. The `scripting` permission serves only Pause other tabs, which runs one
+ * self-contained function in pages (`src/platform/pause-other-tabs.ts`).
+ */
+export function assertNoScriptLoader(name: string, source: string): void {
+  assert.ok(!/\b(?:registerContentScripts|updateContentScripts)\b|\bfiles\s*:/.test(source),
+    `${name} loads scripts at run time; providers load from the manifest's content scripts`);
+}
+
 export function assertSelfContainedBundles(dir: string): void {
   const descriptors = discoverDescriptors();
   const expected = classicEntries(descriptors).map(entry => `${entry.output}.js`);
@@ -97,8 +107,10 @@ export function assertSelfContainedBundles(dir: string): void {
     assert.deepEqual(manifest.content_scripts, contentScripts(descriptors), 'Packaged provider manifest drift');
     const scripts = [...new Set<string>(manifest.content_scripts.flatMap((entry: { js: string[] }) => entry.js))].sort();
     assert.deepEqual(scripts, expected.toSorted(), 'Provider output inventory disagrees with manifest');
-    assert.ok(!manifest.permissions.includes('scripting'), 'Static providers need no scripting permission');
     assertWebAccessible(manifest.web_accessible_resources ?? []);
+  }
+  for (const file of fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.js'))) {
+    assertNoScriptLoader(file, fs.readFileSync(path.join(dir, file), 'utf8'));
   }
   assertAudioWorklet(dir);
   for (const name of expected) {

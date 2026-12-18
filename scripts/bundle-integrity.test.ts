@@ -5,7 +5,9 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { assertBackgroundScriptLoading, assertScopedScript, assertSelfContainedScript, assertWebAccessible } from './bundle-integrity';
+import {
+  assertBackgroundScriptLoading, assertNoScriptLoader, assertScopedScript, assertSelfContainedScript, assertWebAccessible
+} from './bundle-integrity';
 
 const requireFromVite = createRequire(path.resolve(__dirname, '../node_modules/vite/package.json'));
 
@@ -115,4 +117,13 @@ it('makes the echo-reduction worklet and its DSP the only web-accessible code, u
     [[css, { resources: audio.resources }], /dynamic URLs/],
     [[css, { resources: ['audio/echo-reduction.js'], use_dynamic_url: true }, { resources: ['audio/echo-reduction.wasm'], use_dynamic_url: true }], /list only the worklet/]
   ] as const) assert.throws(() => assertWebAccessible(rules), reason);
+});
+
+it('loads no script at run time: providers come from the manifest, and scripting only runs a function', () => {
+  assert.doesNotThrow(() => assertNoScriptLoader('background.js', 'chrome.scripting.executeScript({target:{tabId:t,allFrames:!0},func:$t,args:[e,10,n]})'));
+  for (const source of [
+    'chrome.scripting.registerContentScripts([{id:"soop",matches:["*://*.sooplive.co.kr/*"],js:["providers/soop/isolated.js"]}])',
+    'browser.scripting.updateContentScripts([])',
+    'chrome.scripting.executeScript({target:{tabId:t},files:["providers/soop/isolated.js"]})'
+  ]) assert.throws(() => assertNoScriptLoader('background.js', source), /providers load from the manifest/);
 });
