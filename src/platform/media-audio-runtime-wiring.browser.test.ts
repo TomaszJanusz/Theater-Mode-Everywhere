@@ -19,16 +19,18 @@ type Probe = {
   sources: string[]; gains: Array<{ gain: { value: number } }>; ready: number;
   startState: AudioContextState; autoplayPolicy?: string; holdResume: boolean;
   resumeCalls: number; suspendCalls: number; releaseResume?: () => void;
+  holdSuspend: boolean; releaseSuspend?: () => void;
 };
 declare global {
   interface Window { audioRuntimeProbe: Probe }
 }
 
-/** Page script: a context whose state, resume completion and policy the test controls. */
+/** Page script: a context whose state, resume and suspend completion, and policy the test controls. */
 const CONTROLLED_AUDIO_CONTEXT = `(() => {
   const probe = window.audioRuntimeProbe = {
     contexts: [], sources: [], gains: [], ready: 0, startState: 'suspended', autoplayPolicy: undefined,
-    holdResume: false, resumeCalls: 0, suspendCalls: 0, releaseResume: undefined
+    holdResume: false, resumeCalls: 0, suspendCalls: 0, releaseResume: undefined,
+    holdSuspend: false, releaseSuspend: undefined
   };
   Object.defineProperty(navigator, 'getAutoplayPolicy', { value: () => probe.autoplayPolicy, configurable: true });
   const param = () => ({ value: 0, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {} });
@@ -59,8 +61,13 @@ const CONTROLLED_AUDIO_CONTEXT = `(() => {
     }
     suspend() {
       probe.suspendCalls++;
-      if (this.state !== 'closed') this.setState('suspended');
-      return Promise.resolve();
+      return new Promise(resolve => {
+        const complete = () => { if (this.state !== 'closed') this.setState('suspended'); resolve(); };
+        if (probe.holdSuspend) {
+          probe.holdSuspend = false;
+          probe.releaseSuspend = () => { delete probe.releaseSuspend; complete(); };
+        } else complete();
+      });
     }
     close() { this.setState('closed'); return Promise.resolve(); }
     createGain() { const gain = node(); probe.gains.push(gain); return gain; }
@@ -257,6 +264,153 @@ for (const engine of testEngines()) {
       await page.click('#gesture');
       assert.deepEqual(await page.evaluate(() => window.audioRuntimeProbe.sources), ['second']);
       assert.equal(await page.locator('#first').getAttribute('data-theater-boost-ready'), null);
+    });
+
+    it('keeps the echo worklet through a pause and releases it when the media ends or empties, or echo is off', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+      const context = await shared.newContext(t);
+      const page = await context.newPage();
+      await openWatchPage(page);
+      await page.evaluate(CONTROLLED_AUDIO_CONTEXT);
+      await page.evaluate(media => {
+        Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true });
+        for (const video of document.querySelectorAll('video')) video.src = media;
+        const echoProbe = {
+          loads: 0,
+          nodes: [] as Array<{ sent: unknown[]; closed: boolean; disconnected: boolean }>
+        };
+        (window as unknown as { echoWiringProbe: typeof echoProbe }).echoWiringProbe = echoProbe;
+        (window as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = class {
+          record = { sent: [] as unknown[], closed: false, disconnected: false };
+          onprocessorerror: (() => void) | null = null;
+          port = {
+            onmessage: null as ((event: { data: boolean }) => void) | null,
+            postMessage: (message: unknown) => {
+              this.record.sent.push(message);
+              if (message instanceof ArrayBuffer) {
+                queueMicrotask(() => this.port.onmessage?.({ data: true }));
+              }
+            },
+            close: () => { this.record.closed = true; }
+          };
+          constructor() { echoProbe.nodes.push(this.record); }
+          connect(target: unknown) { return target; }
+          disconnect() { this.record.disconnected = true; }
+        };
+      }, MEDIA);
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).every(video => video.readyState >= 1));
+      await page.addScriptTag({ content: AUDIO_RUNTIME_BUNDLE });
+      await page.evaluate(() => {
+        const echoProbe = (window as unknown as { echoWiringProbe: { loads: number } }).echoWiringProbe;
+        window.AudioRuntime.installMediaAudioRuntime(() => {
+          echoProbe.loads++;
+          return Promise.resolve(new ArrayBuffer(8));
+        });
+      });
+
+      const snapshot = () => page.evaluate(() => {
+        const echoProbe = (window as unknown as {
+          echoWiringProbe: { loads: number; nodes: Array<{ sent: unknown[]; closed: boolean; disconnected: boolean }> };
+        }).echoWiringProbe;
+        return {
+          loads: echoProbe.loads,
+          contextState: window.audioRuntimeProbe.contexts[0]?.state ?? null,
+          nodes: echoProbe.nodes.map(node => ({
+            last: node.sent.at(-1) instanceof ArrayBuffer ? 'bytes' : node.sent.at(-1),
+            closed: node.closed,
+            disconnected: node.disconnected
+          }))
+        };
+      });
+
+      const lastSent = (index: number) => page.waitForFunction(
+        index => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[index]?.sent.at(-1) === 'light',
+        index);
+      const released = { last: null, closed: true, disconnected: true };
+      const kept = { last: 'light', closed: false, disconnected: false };
+
+      // Choosing echo while paused prepares worklet #1 on the suspended context. The loader and worklet answer
+      // in microtasks, so they are done once the graph exists.
+      await page.evaluate(() => { document.querySelector<HTMLVideoElement>('#first')!.dataset.theaterEcho = 'light'; });
+      await page.click('#gesture');
+      await page.waitForFunction(() => window.audioRuntimeProbe.ready === 1);
+      assert.deepEqual(await snapshot(), { loads: 1, contextState: 'suspended', nodes: [kept] }, 'a paused element is not idle');
+
+      // Playing and pausing keep it: a suspended context does not call it, and the resume continues its sound.
+      await page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.muted = true;
+        await video.play();
+      });
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'running');
+      await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.pause());
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'suspended');
+      assert.deepEqual(await snapshot(), { loads: 1, contextState: 'suspended', nodes: [kept] });
+
+      // Playing to the end releases it.
+      await page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.loop = false;
+        video.currentTime = Math.max(0, video.duration - 0.15);
+        await video.play();
+      });
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended && window.audioRuntimeProbe.contexts[0].state === 'suspended');
+      assert.deepEqual((await snapshot()).nodes, [released]);
+
+      // Replaying starts worklet #2. This time the suspend at its end is held, as when the next playback
+      // starts before the context reports 'suspended': #2 is still fading out when the media plays again.
+      const replay = () => page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.currentTime = 0;
+        await video.play();
+      });
+      await page.evaluate(() => { window.audioRuntimeProbe.holdSuspend = true; });
+      await replay();
+      await lastSent(1);
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.currentTime = Math.max(0, video.duration - 0.15);
+      });
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended);
+      assert.deepEqual(await snapshot(), { loads: 2, contextState: 'running', nodes: [released, kept] }, 'the end fades #2 out');
+
+      // Playing again lets #2 go and starts #3: #2 holds the end of the media, which Firefox never flushes
+      // because it feeds an ended source no channels.
+      const resumes = await page.evaluate(() => window.audioRuntimeProbe.resumeCalls);
+      await replay();
+      await page.evaluate(() => window.audioRuntimeProbe.releaseSuspend!());
+      await page.waitForFunction(resumes => window.audioRuntimeProbe.resumeCalls > resumes && window.audioRuntimeProbe.contexts[0].state === 'running', resumes);
+      assert.deepEqual(await snapshot(), { loads: 3, contextState: 'running', nodes: [released, released, kept] }, 'the replay does not reuse #2');
+
+      // Emptying the element for other media releases #3.
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.removeAttribute('src');
+        video.load();
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[2]?.closed === true);
+      assert.deepEqual((await snapshot()).nodes[2], released);
+
+      // The next media starts worklet #4; leaving theater (echo off) releases it once faded out.
+      await page.evaluate(async media => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.src = media;
+        video.loop = true;
+        await video.play();
+      }, MEDIA);
+      await lastSent(3);
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.dataset.theaterEcho = 'off';
+        video.dispatchEvent(new CustomEvent('theater-everywhere-audio', { bubbles: true, composed: true }));
+        // Advance the controlled audio clock past AUDIO_FADE_SECONDS so the crossfade timer finishes.
+        (window.audioRuntimeProbe.contexts[0] as unknown as { currentTime: number }).currentTime = 1;
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[3]?.closed === true);
+      assert.deepEqual((await snapshot()).nodes, [released, released, released, released]);
+      assert.equal((await snapshot()).loads, 4);
+
+      await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.remove());
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'closed');
     });
   });
 }
