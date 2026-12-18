@@ -4,6 +4,7 @@ import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference 
 import { registeredHostPlayback } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
 import { serviceAutoEnabled } from '../providers/settings-values';
+import { updateStoredSetting } from '../stored-setting';
 import { saveAutoTheaterEnabled } from './auto-theater-settings';
 import { createNavigation } from './navigation';
 import { createSeekHold, SEEK_HOLD_RATE } from './seek-hold';
@@ -613,10 +614,7 @@ function executeCommand(command: PlayerCommand): void {
       if (toggleNativeChat()) showToolbar();
       break;
     case 'STEP_CAPTION_SIZE':
-      persistCaptionStyle({
-        ...ui().captionStyle,
-        fontScale: stepCaptionFontScale(ui().captionStyle.fontScale, command.direction)
-      });
+      persistCaptionStyle({ fontScale: stepCaptionFontScale(ui().captionStyle.fontScale, command.direction) });
       break;
     case 'CYCLE_VIDEO':
       cycleTheaterVideo(command.direction);
@@ -1024,15 +1022,15 @@ function applyProviderFlags(next: MediaProviderFlags): void {
   if (changed) wrapper?._syncAutoTheaterAvailability?.();
 }
 
+// The per-service maps and the caption style are saved through updateStoredSetting: this page's copy may be
+// older than storage, so only this page's change is merged into what storage holds now.
+
 function persistCaptionPreference(pref: CaptionLanguagePreference): void {
   const host = captionPreferenceHost(window.location.hostname);
   if (!host) return;
   refs.captionPreferenceMap = upsertCaptionPreference(refs.captionPreferenceMap, host, pref);
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      chrome.storage.sync.set({ [CAPTION_PREF_STORAGE_KEY]: refs.captionPreferenceMap });
-    }
-  } catch (_) {}
+  void updateStoredSetting(CAPTION_PREF_STORAGE_KEY, stored => upsertCaptionPreference(resolveCaptionPreferenceMap(stored), host, pref))
+    .catch(() => {});
 }
 
 function persistAudioPreference(preference: string | null): void {
@@ -1041,18 +1039,17 @@ function persistAudioPreference(preference: string | null): void {
   refs.audioPreferenceMap = upsertAudioPreference(refs.audioPreferenceMap, host, preference);
   // The next item reads the in-memory map; a failed write only loses the choice for later visits.
   if (typeof chrome === 'undefined' || !chrome.storage?.sync) return;
-  chrome.storage.sync.set({ [AUDIO_PREF_STORAGE_KEY]: refs.audioPreferenceMap }).catch((error: unknown) => {
-    console.warn('[Theater Everywhere] Could not save the audio language:', error);
-  });
+  updateStoredSetting(AUDIO_PREF_STORAGE_KEY, stored => upsertAudioPreference(resolveAudioPreferences(stored), host, preference))
+    .catch((error: unknown) => {
+      console.warn('[Theater Everywhere] Could not save the audio language:', error);
+    });
 }
 
-function persistCaptionStyle(style: CaptionStyle): void {
-  applyCaptionStyleToTheater(style);
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      chrome.storage.sync.set({ [CAPTION_STYLE_STORAGE_KEY]: style });
-    }
-  } catch (_) {}
+function persistCaptionStyle(changes: Partial<CaptionStyle>, save = true): void {
+  applyCaptionStyleToTheater({ ...ui().captionStyle, ...changes });
+  if (!save) return;
+  void updateStoredSetting(CAPTION_STYLE_STORAGE_KEY, stored => resolveCaptionStyle({ ...resolveCaptionStyle(stored), ...changes }))
+    .catch(() => {});
 }
 
 function applyCaptionStyleToTheater(style: CaptionStyle): void {
@@ -1374,9 +1371,14 @@ async function readPendingUpdate(): Promise<void> {
   }
 }
 
+/** Sync changes seen while the latest settings read is in flight: they are newer than its snapshot. */
+let changedDuringRead: Record<string, unknown> = {};
+
 async function checkBlacklistAndInit(): Promise<void> {
   const currentHostname = window.location.hostname;
   const epoch = ++settingsLoadEpoch;
+  const changedSinceRead: Record<string, unknown> = {};
+  changedDuringRead = changedSinceRead;
   const languageRevision = languageRuntime.revision;
   // A pending policy read must never auto-enter under the previous blacklist.
   autoTheaterPolicyAllowed = false;
@@ -1413,6 +1415,8 @@ async function checkBlacklistAndInit(): Promise<void> {
     if (epoch !== settingsLoadEpoch) return;
     await languageRuntime.set(data[LANGUAGE_STORAGE_KEY], languageRevision);
     if (epoch !== settingsLoadEpoch) return;
+    // The change listener already applied these; the snapshot must not take them back.
+    Object.assign(data, changedSinceRead);
     providerSettings = data[PROVIDER_SETTINGS_KEY];
     const blacklist = (data.blacklist || []) as string[];
     hydrateChatPreferences(data[CHAT_PREFERENCES_STORAGE_KEY]);
@@ -2816,6 +2820,8 @@ export function bootstrapPlayerRuntime(): void {
   // The announcement never gates the policy/settings read; until it arrives the row reads Extension settings.
   if (typeof chrome !== 'undefined' && chrome.storage?.local) void readPendingUpdate();
   checkBlacklistAndInit();
+  // A page back from the back/forward cache missed the changes saved while it was away.
+  window.addEventListener('pageshow', event => { if (event.persisted) void checkBlacklistAndInit(); });
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
@@ -2824,7 +2830,9 @@ export function bootstrapPlayerRuntime(): void {
         hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
       }
       if (areaName !== 'sync') return;
+      for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;
       if (changes[LANGUAGE_STORAGE_KEY]) void languageRuntime.set(changes[LANGUAGE_STORAGE_KEY].newValue);
+      if (changes[CHAT_PREFERENCES_STORAGE_KEY]) hydrateChatPreferences(changes[CHAT_PREFERENCES_STORAGE_KEY].newValue);
 
       if (changes[SPONSORBLOCK_STORAGE_KEY]) {
         const enabled = resolveSponsorBlockMarkers(changes[SPONSORBLOCK_STORAGE_KEY].newValue);

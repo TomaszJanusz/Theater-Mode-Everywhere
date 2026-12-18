@@ -98,9 +98,6 @@ export function createControls(
   const persistCaptionPreference = (pref: Parameters<typeof ctx.actions.persistCaptionPreference>[0]) => {
     ctx.actions.persistCaptionPreference(pref);
   };
-  const persistCaptionStyle = (style: Parameters<typeof ctx.actions.persistCaptionStyle>[0]) => {
-    ctx.actions.persistCaptionStyle(style);
-  };
   const showCaptionHud = (payload: Parameters<typeof ctx.actions.showCaptionHud>[0]) => ctx.actions.showCaptionHud(payload);
   const executeCommand = (command: PlayerCommand) => ctx.actions.executeCommand(command);
   const exitTheaterMode = () => ctx.actions.exitTheaterMode();
@@ -614,7 +611,7 @@ export function createControls(
       onCaptionChange: () => updateCaptionDock(true),
       onSubtitleLayoutChange: (on) => ctx.actions.applySubtitleLayout(on),
       onCaptionHud: showCaptionHud,
-      onCaptionStyleChange: persistCaptionStyle,
+      onCaptionStyleChange: (changes, save) => ctx.actions.persistCaptionStyle(changes, save),
       captionPreference: refs.captionPreferenceMap[captionPreferenceHost(window.location.hostname)] || null,
       onCaptionPreferenceChange: persistCaptionPreference,
       providerFlags: refs.providerFlags,

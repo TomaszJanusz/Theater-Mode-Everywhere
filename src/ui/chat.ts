@@ -1,16 +1,21 @@
 import {
   ChatController,
-  clampChatWidth,
   DEFAULT_CHAT_WIDTH_PX,
   MAX_CHAT_WIDTH_PX,
   MIN_CHAT_WIDTH_PX,
-  type ChatPreference,
   type ChatState,
   type ChatTheme,
   normalizeChatTheme
 } from '../chat';
+import {
+  mergeChatPreferences,
+  readChatPreferences,
+  type ChatPreferenceChanges,
+  type ChatPreferences
+} from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
+import { updateStoredSetting } from '../stored-setting';
 
 import { createChatSeparator } from './chat-separator';
 import { queryPlayerUi } from './root';
@@ -19,10 +24,16 @@ import { shortcutAriaKeyshortcuts, shortcutMarkup } from './shortcut-display';
 import { shortcutDisplayEnv } from './shortcuts';
 
 export const CHAT_PREFERENCES_STORAGE_KEY = 'nativeChatPreferences';
-type ChatPreferences = Partial<Record<MediaProviderId, ChatPreference>>;
 
-let preferences: ChatPreferences = {};
+/** What this page shows per provider: the saved preferences with its unsaved changes on top. Updated in place. */
+const preferences: ChatPreferences = {};
+/** Fields this page changed and has not saved yet; a value saved elsewhere never replaces them. */
+let unsaved: ChatPreferenceChanges = {};
+/** The stored map as this page last saw or saved it, for a save that cannot wait for a read. */
+let lastStored: unknown;
 let controller: ChatController | null = null;
+/** Whether the viewer is dragging the chat width, from the mounted separator. */
+let draggingWidth = () => false;
 const subscribers = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -30,15 +41,21 @@ function notify(): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-function flushPersist(): void {
+function flushPersist(event?: Event): void {
   if (persistTimer === undefined) return;
   clearTimeout(persistTimer);
   persistTimer = undefined;
   window.removeEventListener('pagehide', flushPersist);
+  const changes = unsaved;
+  const shown = { ...preferences };
+  unsaved = {};
+  const merge = (stored: unknown) => mergeChatPreferences(stored, changes, shown);
+  // What storage holds once this save lands, so a save while the page is hidden keeps one still in flight.
+  lastStored = merge(lastStored);
   try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-      void chrome.storage.sync.set({ [CHAT_PREFERENCES_STORAGE_KEY]: preferences }).catch(() => {});
-    }
+    // A hidden page may never see a read come back (`event` is its pagehide): it saves the map as it last saw it.
+    if (event) void chrome.storage.sync.set({ [CHAT_PREFERENCES_STORAGE_KEY]: lastStored }).catch(() => {});
+    else void updateStoredSetting(CHAT_PREFERENCES_STORAGE_KEY, merge).catch(() => {});
   } catch { /* Native chat remains usable when extension storage is unavailable. */ }
 }
 
@@ -58,23 +75,30 @@ function displayedTheme(state: ChatState | null): ChatTheme {
   return provider ? storedTheme(provider) : 'native';
 }
 
+/**
+ * Takes the saved preferences, read at load or changed by another page: later chat sessions start from them,
+ * and the open one takes their width and theme, except fields this page changed and has not saved yet.
+ */
 export function hydrateChatPreferences(value: unknown): void {
-  if (!value || typeof value !== 'object') return;
-  const candidate = value as Record<string, unknown>;
-  const next: ChatPreferences = {};
+  lastStored = value;
+  const saved = readChatPreferences(value);
+  const dragged = draggingWidth() ? controller?.state.surface?.provider : undefined;
   for (const provider of MEDIA_PROVIDER_IDS) {
-    const entry = candidate[provider];
-    if (!entry || typeof entry !== 'object') continue;
-    const pref = entry as Partial<ChatPreference>;
-    if (typeof pref.visible === 'boolean' && typeof pref.width === 'number' && Number.isFinite(pref.width)) {
-      next[provider] = {
-        visible: pref.visible,
-        width: clampChatWidth(pref.width),
-        theme: normalizeChatTheme(pref.theme)
-      };
+    const shown = preferences[provider];
+    if (provider === dragged && shown) {
+      // A drag can outlast the save delay: the width under the pointer is newer than one saved meanwhile.
+      unsaved[provider] = { ...unsaved[provider], width: shown.width };
+      schedulePersist();
     }
+    const entry = saved[provider];
+    const own = unsaved[provider];
+    if (!entry) {
+      if (!own) delete preferences[provider];
+      continue;
+    }
+    const preference = preferences[provider] = { ...entry, ...own };
+    controller?.adoptPreference(provider, preference);
   }
-  preferences = next;
 }
 
 export function nativeChatState(): ChatState | null {
@@ -96,9 +120,9 @@ export function startNativeChatSession(onLayoutChange: () => void): void {
     onChange: notify,
     onLayoutChange,
     focusToggle: () => queryPlayerUi<HTMLButtonElement>('.theater-chat-toggle')?.focus(),
-    persistPreference: (provider, preference) => {
-      const theme = 'theme' in preference ? normalizeChatTheme(preference.theme) : storedTheme(provider);
-      preferences[provider] = { visible: preference.visible, width: preference.width, theme };
+    persistPreference: (provider, preference, changed) => {
+      preferences[provider] = preference;
+      unsaved[provider] = { ...unsaved[provider], [changed]: preference[changed] };
       schedulePersist();
     }
   });
@@ -150,7 +174,11 @@ export function mountNativeChatControls(
     setWidth: width => controller?.setWidth(width)
   });
   ctx.mountPlayerUi(separator.element);
-  scope.add(() => separator.element.remove());
+  draggingWidth = separator.dragging;
+  scope.add(() => {
+    separator.element.remove();
+    if (draggingWidth === separator.dragging) draggingWidth = () => false;
+  });
   // The player UI's idle state, as the header HUD follows it: the separator fades with the bar.
   const syncChromeVisibility = () => separator.setChromeVisible(ctx.ui().toolbarVisible);
   scope.add(ctx.uiStore.subscribe(syncChromeVisibility));

@@ -1708,6 +1708,7 @@ describe('native chat browser session', () => {
           const root = document.getElementById('theater-everywhere-ui')!.shadowRoot!;
           const chrome = (window as unknown as { chrome: { storage: { sync: { set(data: Record<string, unknown>): Promise<void> } } } }).chrome;
           const writes: Record<string, unknown>[] = [];
+          (window as unknown as { chatWrites: unknown[] }).chatWrites = writes;
           const save = chrome.storage.sync.set;
           chrome.storage.sync.set = data => {
             writes.push(structuredClone(data));
@@ -1724,16 +1725,19 @@ describe('native chat browser session', () => {
           const pendingWrites = writes.length;
           if (ending === 'exit') root.querySelector<HTMLButtonElement>('.close-btn')!.click();
           else window.location.reload();
-          return { pendingWrites, writes };
+          return { pendingWrites };
         }, ending);
         const result = ending === 'reload'
           ? (await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), mutate()]))[1]
           : await mutate();
         assert.equal(result.pendingWrites, 0, provider + ' should debounce ordinary changes');
-        if (ending === 'exit') assert.deepEqual(result.writes, [{ nativeChatPreferences: {
-          [provider]: { visible: false, width: 440, theme: 'dark' }
-        } }], provider + ' should flush once during exit');
-        if (ending === 'exit') await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
+        if (ending === 'exit') {
+          // Exit saves through a fresh read of storage, so the write lands just after it.
+          await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
+          assert.deepEqual(await page.evaluate(() => (window as unknown as { chatWrites: unknown[] }).chatWrites), [{ nativeChatPreferences: {
+            [provider]: { visible: false, width: 440, theme: 'dark' }
+          } }], provider + ' should flush once on exit');
+        }
         const durable = await page.evaluate(() => JSON.parse(localStorage.getItem('tme-navigation-storage') || '{}'));
         assert.deepEqual(durable.nativeChatPreferences?.[provider], { visible: false, width: 440, theme: 'dark' });
         await page.reload({ waitUntil: 'load' });

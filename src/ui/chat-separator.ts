@@ -39,6 +39,8 @@ export interface ChatSeparator {
   update(state: ChatSeparatorState): void;
   /** Follows the player UI's idle state; pointing at, holding or focusing the separator still shows it. */
   setChromeVisible(visible: boolean): void;
+  /** True while the pointer holds the separator: the width is the viewer's until it is released. */
+  dragging(): boolean;
 }
 
 const STEP_PX = 10;
@@ -162,6 +164,7 @@ export function createChatSeparator(options: ChatSeparatorOptions): ChatSeparato
     setChromeVisible(visible) {
       element.toggleAttribute('data-chrome-hidden', !visible);
     },
+    dragging: drag.active,
     update(state) {
       width = clamp(state.width);
       element.setAttribute('aria-valuenow', String(width));
@@ -178,7 +181,7 @@ export function createChatSeparator(options: ChatSeparatorOptions): ChatSeparato
 }
 
 /** Pointer capture, the frame loop of a drag, and its live or previewing writes. */
-function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean): void } {
+function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean): void; active(): boolean } {
   const { element, scope, clock, frames, budget } = host;
   let drag: Drag | null = null;
 
@@ -269,5 +272,5 @@ function bindPointerDrag(host: DragHost): { place(): void; end(commit: boolean):
     });
   }
 
-  return { place, end };
+  return { place, end, active: () => drag !== null };
 }

@@ -15,13 +15,15 @@ import { mountPlayerUi } from '../player-ui-root';
 type Translate = (key: string, substitutions?: string | string[]) => string;
 
 /**
- * Mounts the caption-style dialog and reports each user change through `onChange`.
+ * Mounts the caption-style dialog and reports each user change through `onChange`: only the fields it changed,
+ * since the style it opened with may be older than one saved elsewhere since. A slider shows each step at once
+ * and is saved when released (`save`).
  * The returned promise resolves after the dialog is dismissed or the optional signal aborts.
  */
 export async function openCaptionOptionsDialog(options: {
   t: Translate;
   style: CaptionStyle;
-  onChange: (style: CaptionStyle) => void;
+  onChange: (changes: Partial<CaptionStyle>, save: boolean) => void;
   decorate?: (overlay: HTMLElement) => void;
   /** Receives focus when the user dismisses the dialog; not when the signal aborts. */
   returnFocus?: HTMLElement;
@@ -45,50 +47,33 @@ export async function openCaptionOptionsDialog(options: {
   };
   paintPreview();
 
-  const commit = (): void => {
+  const commit = (changes: Partial<CaptionStyle>, save = true): void => {
     if (!modal?.isOpen) return;
+    Object.assign(current, changes);
     paintPreview();
-    options.onChange({ ...current });
+    options.onChange(changes, save);
   };
 
   const renderOptions = (): void => {
     form.replaceChildren(preview);
-    form.appendChild(fontPresetRow(options.t('subtitleFont'), current.fontPreset, (value) => {
-      current.fontPreset = value;
-      commit();
-    }));
+    form.appendChild(fontPresetRow(options.t('subtitleFont'), current.fontPreset, (fontPreset) => commit({ fontPreset })));
     form.appendChild(paletteRow({
       label: options.t('subtitleTextColor'),
       opacityLabel: options.t('subtitleOpacity'),
       value: current.textColor,
       opacity: current.textOpacity,
       colors: CAPTION_TEXT_COLORS,
-      onColorChange: (value) => {
-        current.textColor = value;
-        commit();
-      },
-      onOpacityChange: (value) => {
-        current.textOpacity = value;
-        commit();
-      }
+      onColorChange: (textColor) => commit({ textColor }),
+      onOpacityChange: (textOpacity, save) => commit({ textOpacity }, save)
     }));
-    form.appendChild(captionSizeRow(options.t('subtitleSize'), current.fontScale, (value) => {
-      current.fontScale = value;
-      commit();
-    }));
+    form.appendChild(captionSizeRow(options.t('subtitleSize'), current.fontScale, (fontScale, save) => commit({ fontScale }, save)));
     form.appendChild(shadowRow(
       options.t('subtitleDropShadow'),
       options.t('subtitleOpacity'),
       current.dropShadow,
       current.shadowOpacity,
-      (value) => {
-        current.dropShadow = value;
-        commit();
-      },
-      (value) => {
-        current.shadowOpacity = value;
-        commit();
-      }
+      (dropShadow) => commit({ dropShadow }),
+      (shadowOpacity, save) => commit({ shadowOpacity }, save)
     ));
     form.appendChild(paletteRow({
       label: options.t('subtitleBackground'),
@@ -97,14 +82,8 @@ export async function openCaptionOptionsDialog(options: {
       opacity: current.backgroundOpacity,
       colors: CAPTION_BACKGROUND_COLORS,
       compact: true,
-      onColorChange: (value) => {
-        current.backgroundColor = value;
-        commit();
-      },
-      onOpacityChange: (value) => {
-        current.backgroundOpacity = value;
-        commit();
-      }
+      onColorChange: (backgroundColor) => commit({ backgroundColor }),
+      onOpacityChange: (backgroundOpacity, save) => commit({ backgroundOpacity }, save)
     }));
   };
   renderOptions();
@@ -121,8 +100,7 @@ export async function openCaptionOptionsDialog(options: {
     signal: options.signal,
     actions: [
       { label: options.t('resetToDefault'), kind: 'secondary', run: () => {
-        Object.assign(current, DEFAULT_CAPTION_STYLE);
-        commit();
+        commit({ ...DEFAULT_CAPTION_STYLE });
         renderOptions();
       } },
       { label: options.t('dialogDone'), kind: 'primary', value: true }
@@ -133,7 +111,10 @@ export async function openCaptionOptionsDialog(options: {
   await modal.closed;
 }
 
-function captionSizeRow(label: string, value: number, onChange: (value: number) => void): HTMLElement {
+/** A range control reports each step (`save` false) and its release (`save` true); keys do both at once. */
+type RangeChange = (value: number, save: boolean) => void;
+
+function captionSizeRow(label: string, value: number, onChange: RangeChange): HTMLElement {
   const row = optionRow(label);
   row.classList.add('theater-caption-size-row');
 
@@ -151,8 +132,9 @@ function captionSizeRow(label: string, value: number, onChange: (value: number) 
   syncValue();
   input.addEventListener('input', () => {
     syncValue();
-    onChange(CAPTION_FONT_SCALES[Number(input.value)]);
+    onChange(CAPTION_FONT_SCALES[Number(input.value)], false);
   });
+  input.addEventListener('change', () => onChange(CAPTION_FONT_SCALES[Number(input.value)], true));
 
   const marks = document.createElement('div');
   marks.className = 'theater-caption-size-marks';
@@ -209,7 +191,7 @@ function paletteRow(options: {
   colors: readonly string[];
   compact?: boolean;
   onColorChange: (value: string) => void;
-  onOpacityChange: (value: number) => void;
+  onOpacityChange: RangeChange;
 }): HTMLElement {
   const row = optionRow(options.label);
   row.classList.add('theater-caption-option-stack');
@@ -240,7 +222,7 @@ function paletteRow(options: {
   return row;
 }
 
-function opacityControl(label: string, value: number, onChange: (value: number) => void): HTMLElement {
+function opacityControl(label: string, value: number, onChange: RangeChange): HTMLElement {
   const control = document.createElement('div');
   control.className = 'theater-caption-opacity-control';
   const header = document.createElement('div');
@@ -262,8 +244,9 @@ function opacityControl(label: string, value: number, onChange: (value: number) 
     const next = Number(input.value);
     output.textContent = `${Math.round(next * 100)}%`;
     input.setAttribute('aria-valuetext', output.textContent);
-    onChange(next);
+    onChange(next, false);
   });
+  input.addEventListener('change', () => onChange(Number(input.value), true));
   header.append(text, output);
   control.append(header, input);
   return control;
@@ -275,7 +258,7 @@ function shadowRow(
   enabled: boolean,
   opacity: number,
   onToggle: (value: boolean) => void,
-  onOpacityChange: (value: number) => void
+  onOpacityChange: RangeChange
 ): HTMLElement {
   const row = document.createElement('div');
   row.className = 'theater-caption-option-row theater-caption-option-stack theater-caption-shadow-row';
