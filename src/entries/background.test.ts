@@ -448,3 +448,94 @@ it('keeps the sleep timer in session storage, wakes by alarm and tells every tab
   assert.equal((plain(session) as { sleepTimer: { minutes: number } }).sleepTimer.minutes, 30, 'the write itself went through');
   assert.equal(sent.length, 3, 'no tab was told of a timer whose wake-up failed');
 });
+
+it('pauses other tabs only for the tab in front starting to play, and only with the setting on', async () => {
+  type TabUpdate = (tabId: number, changeInfo: object, tab: object) => void;
+  type Message = (message: unknown, sender: object, reply: () => void) => boolean;
+  type Injection = { target: object; func: unknown; args: [string, { until: number }]; injectImmediately?: boolean };
+  let updated!: TabUpdate, message!: Message;
+  const sync: Record<string, unknown> = {};
+  const reads: string[] = [];
+  const injected: string[] = [];
+  const pauses: Array<() => void> = [];
+  let readSetting!: () => void;
+  const paused = () => new Promise<void>(resolve => { pauses.push(resolve); });
+  const settingRead = new Promise<void>(resolve => { readSetting = resolve; });
+  runInNewContext(bundle, {
+    console, setTimeout, clearTimeout,
+    chrome: {
+      ...quiet,
+      tabs: {
+        onActivated: ignore, onUpdated: { addListener(fn: TabUpdate) { updated = fn; } },
+        async query(info: object) {
+          reads.push(`query ${JSON.stringify(info)}`);
+          return 'audible' in info ? [{ id: 1 }, { id: 2 }, { id: 3, mutedInfo: { muted: true } }] : [{ id: 1, audible: true }];
+        }
+      },
+      scripting: {
+        async executeScript({ target, func, args: [task, { until, ...page }], injectImmediately }: Injection) {
+          assert.equal(typeof func, 'function');
+          // Each tab's frames get two seconds to answer, after which they do nothing.
+          assert.ok(until > Date.now() && until <= Date.now() + 2_000, `answering until ${until}`);
+          injected.push(JSON.stringify({ target, args: [task, page], injectImmediately }));
+          if (task === 'pause') pauses.shift()?.();
+          return [{ frameId: 0, result: task === 'leads' ? true : 1 }];
+        }
+      },
+      storage: {
+        onChanged: ignore, local: noAnnouncement, session: noAnnouncement,
+        sync: {
+          async get(key: string) {
+            reads.push(`sync ${key}`);
+            const stored = key in sync ? { [key]: sync[key] } : {};
+            readSetting();
+            return stored;
+          }
+        }
+      },
+      runtime: {
+        id: 'self', getManifest: () => ({ version: CURRENT_VERSION }), onInstalled: ignore, onStartup: ignore,
+        onMessage: { addListener(fn: Message) { message = fn; } }
+      }
+    }
+  });
+  // A background tab starting, and the front tab stopping, read nothing at all.
+  updated(2, { audible: true }, { active: false });
+  updated(1, { audible: false }, { active: true });
+  assert.deepEqual(reads, []);
+  // Off by default: the front tab starting reads the setting and nothing else.
+  updated(1, { audible: true }, { active: true });
+  await settingRead;
+  // On, without a reload: reports run in order, so the pause below comes from this second one.
+  sync.pauseOtherTabs = true;
+  let pausedOnce = paused();
+  updated(1, { audible: true }, { active: true });
+  await pausedOnce;
+  const front = 'query {"active":true,"lastFocusedWindow":true}';
+  const judged = ['sync pauseOtherTabs', front, 'sync pauseOtherTabs', front, 'query {"audible":true}'];
+  assert.deepEqual(reads.splice(0), ['sync pauseOtherTabs', ...judged]);
+  // Every frame of the front tab is asked first, without waiting for a frame to load; then the other audible tab that
+  // is not muted.
+  const page = {
+    minSeconds: 10, runtimeKey: 'theater-everywhere.provider-runtime.isolated',
+    theaterVideo: '.theater-everywhere-video-active, [data-theater-everywhere]',
+    memoryKey: 'theater-everywhere.pause-other-tabs', reask: 'pause-other-tabs'
+  };
+  const asked = [
+    { target: { tabId: 1, allFrames: true }, args: ['leads', page], injectImmediately: true },
+    { target: { tabId: 2, allFrames: true }, args: ['pause', page], injectImmediately: true }
+  ];
+  assert.deepEqual(injected.splice(0).map(text => JSON.parse(text) as unknown), asked);
+
+  // A frame asking again is judged like an audible report, but only from this extension and from a tab: another
+  // extension, and an extension page with no tab, are ignored before anything is read.
+  const reask = { action: 'pause-other-tabs' };
+  pausedOnce = paused();
+  assert.equal(message(reask, { id: 'other', tab: { id: 1 } }, () => {}), false);
+  assert.equal(message(reask, { id: 'self' }, () => {}), false);
+  assert.deepEqual(reads, []);
+  assert.equal(message(reask, { id: 'self', tab: { id: 1 }, frameId: 3 }, () => {}), false);
+  await pausedOnce;
+  assert.deepEqual(reads, judged);
+  assert.deepEqual(injected.map(text => JSON.parse(text) as unknown), asked);
+});

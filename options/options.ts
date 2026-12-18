@@ -1,3 +1,4 @@
+import { PAUSE_OTHERS_STORAGE_KEY, resolvePauseOtherTabs } from '../src/platform/pause-other-tabs-settings';
 import { BYLINE_STORAGE_KEY, resolveBylineEnabled } from '../src/providers/settings-values';
 import { createSvgIcon } from '../src/ui/svg-icon';
 import { saveAutoTheaterEnabled } from '../src/ui/auto-theater-settings';
@@ -111,6 +112,7 @@ const FEATURE_TOGGLES = [
   { id: 'keep-controls-visible-toggle', key: KEEP_CONTROLS_VISIBLE_STORAGE_KEY, resolve: resolveKeepControlsVisible },
   { id: 'author-byline-toggle', key: BYLINE_STORAGE_KEY, resolve: resolveBylineEnabled },
   { id: 'volume-boost-toggle', key: VOLUME_BOOST_STORAGE_KEY, resolve: resolveVolumeBoostEnabled },
+  { id: 'pause-other-tabs-toggle', key: PAUSE_OTHERS_STORAGE_KEY, resolve: resolvePauseOtherTabs },
   SEEK_HOLD_TOGGLE
 ] as const;
 

@@ -11,6 +11,8 @@ import {
   removeLegacyYoutubeExclusion
 } from '../platform/legacy-youtube-exclusion';
 import { isAllowedBrokerFetchUrl, MAX_CAPTION_BYTES } from '../platform/media-url-policy';
+import { createPauseOtherTabs, frameMedia, frameMediaArgs, PAUSE_OTHER_TABS_ACTION, type FrameMediaTask } from '../platform/pause-other-tabs';
+import { PAUSE_OTHERS_STORAGE_KEY, resolvePauseOtherTabs } from '../platform/pause-other-tabs-settings';
 import { createSleepTimerOwner, sleepTimerReply } from '../platform/sleep-timer-owner';
 import {
   OBSOLETE_LOCAL_KEYS, OBSOLETE_LOCAL_PREFIX, OBSOLETE_SYNC_KEYS, PENDING_UPDATE_KEY,
@@ -58,9 +60,24 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   updateIconForTab(tabId, tab.url);
 });
 
+/** Settings → Features → Pause other tabs. The setting is read only when the front tab starts making sound. */
+const otherTabs = createPauseOtherTabs({
+  enabled: async () => resolvePauseOtherTabs((await chrome.storage.sync.get(PAUSE_OTHERS_STORAGE_KEY))[PAUSE_OTHERS_STORAGE_KEY]),
+  frontTab: async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0],
+  audibleTabs: () => chrome.tabs.query({ audible: true }),
+  // Immediately: a frame still loading would otherwise hold the pause, and the queue behind it, until it loads.
+  inFrames: async (tabId: number, task: FrameMediaTask, until: number) => (await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, func: frameMedia, args: frameMediaArgs(task, until), injectImmediately: true
+  })).map(frame => frame.result)
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url || changeInfo.status === 'complete') {
     updateIconForTab(tabId, tab.url);
+  }
+  // A background tab starting to play is never a reason to pause another tab.
+  if (changeInfo.audible === true && tab.active) {
+    otherTabs.tabPlays(tabId).catch(error => console.error('[Theater Everywhere] Could not pause other tabs:', error));
   }
 });
 
@@ -233,6 +250,15 @@ chrome.runtime.onMessage.addListener((message: any, _sender: chrome.runtime.Mess
     void sleepTimerReply(message.cycle === true ? sleepTimer.cycle() : sleepTimer.request(message.minutes),
       error => console.error('[Theater Everywhere] Could not update the sleep timer:', error)).then(sendResponse);
     return true;
+  }
+  if (message?.action === PAUSE_OTHER_TABS_ACTION) {
+    // Sent by `frameMedia`, which runs only in this extension's isolated world, when long media starts with sound where
+    // it acted. The tab is judged afresh as on an audible report, so a page can at most have the background look again.
+    const tabId = _sender.tab?.id;
+    if (_sender.id === chrome.runtime.id && tabId !== undefined) {
+      otherTabs.tabPlays(tabId).catch(error => console.error('[Theater Everywhere] Could not pause other tabs:', error));
+    }
+    return false;
   }
   if (message?.action === 'get-language-catalog') {
     loadLanguageCatalog(message.locale).then(sendResponse).catch(() => sendResponse(null));

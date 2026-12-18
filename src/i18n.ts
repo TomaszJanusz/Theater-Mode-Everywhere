@@ -65,6 +65,8 @@ export const FALLBACK_MESSAGES: Record<string, string> = {
   featuresDescription: 'Turn optional theater mode behavior on or off.',
   volumeBoostTitle: 'Volume Boost',
   volumeBoostDescription: 'Amplify volume up to 300% using Web Audio API. A brief loading spinner may appear the first time you enter theater mode while this is enabled.',
+  pauseOtherTabsTitle: 'Pause other tabs',
+  pauseOtherTabsDescription: 'When video or audio starts playing with sound in the tab you are using, pause what plays with sound in your other tabs and windows, music too, in theater mode or not, even on excluded websites. Calls keep playing. Sound not played by a video or audio element on the page, as in some games, goes unnoticed. Anything paused stays paused until you play it again.',
   richTheaterExperienceTitle: 'Rich Theater Experience (Experimental)',
   richTheaterExperiencePopupDescription: 'Enable richer integrations only for this service.',
   youtubeIntegrationTitle: 'YouTube integration',
