@@ -46,6 +46,11 @@ type BoostFields = {
   _lastAudibleVolume?: number;
 };
 
+/** Where a native surface reads and writes volume and mute: the element, or the host player that owns it. */
+export type VolumeTarget = Pick<HTMLMediaElement, 'volume' | 'muted'>;
+/** The host player's volume for `video` (`ProviderHooks.hostVolume`); none leaves the element's. */
+export type HostVolumeLookup = (video: HTMLVideoElement) => VolumeTarget | undefined;
+
 export function isPlaybackSurface(value: object | null | undefined): value is PlaybackSurface {
   if (!value) return false;
   const candidate = value as Partial<PlaybackSurface>;
@@ -87,8 +92,9 @@ function pictureInPictureEnabled(): boolean {
   }
 }
 
-export function nativePlaybackSurface(video: HTMLVideoElement): PlaybackSurface {
+export function nativePlaybackSurface(video: HTMLVideoElement, hostVolume?: HostVolumeLookup): PlaybackSurface {
   const boosted = video as HTMLVideoElement & BoostFields;
+  const audio = (hostVolume && hostVolume(video)) || video;
   const canPip = typeof video.requestPictureInPicture === 'function' && pictureInPictureEnabled();
   const listeners = video.addEventListener?.bind(video);
   const remove = video.removeEventListener?.bind(video);
@@ -133,16 +139,16 @@ export function nativePlaybackSurface(video: HTMLVideoElement): PlaybackSurface 
       return Number(video.duration);
     },
     get volume() {
-      return Number(video.volume) || 0;
+      return Number(audio.volume) || 0;
     },
     set volume(value: number) {
-      video.volume = value;
+      audio.volume = value;
     },
     get muted() {
-      return Boolean(video.muted);
+      return Boolean(audio.muted);
     },
     set muted(value: boolean) {
-      video.muted = value;
+      audio.muted = value;
     },
     get playbackRate() {
       return Number(video.playbackRate) || 1;
@@ -185,8 +191,8 @@ export function nativePlaybackSurface(video: HTMLVideoElement): PlaybackSurface 
   };
 }
 
-export function coercePlaybackSurface(value: HTMLVideoElement | PlaybackSurface): PlaybackSurface {
-  return isPlaybackSurface(value) ? value : nativePlaybackSurface(value);
+export function coercePlaybackSurface(value: HTMLVideoElement | PlaybackSurface, hostVolume?: HostVolumeLookup): PlaybackSurface {
+  return isPlaybackSurface(value) ? value : nativePlaybackSurface(value, hostVolume);
 }
 
 export function nativeVideoOf(value: HTMLVideoElement | PlaybackSurface | null | undefined): HTMLVideoElement | null {
