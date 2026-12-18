@@ -61,7 +61,8 @@ export type MediaFeaturesBindings = {
   onCaptionChange?: () => void;
   onSubtitleLayoutChange?: (on: boolean) => void;
   onCaptionHud?: (payload: CaptionHudPayload) => void;
-  onCaptionStyleChange?: (style: CaptionStyle) => void;
+  /** Only the fields the viewer changed; `save` is false while a slider is still being dragged. */
+  onCaptionStyleChange?: (changes: Partial<CaptionStyle>, save: boolean) => void;
   captionPreference?: CaptionLanguagePreference | null;
   onCaptionPreferenceChange?: (pref: CaptionLanguagePreference) => void;
   providerFlags?: MediaProviderFlags;
@@ -124,7 +125,7 @@ export class MediaFeaturesController {
   private onSubtitleLayoutChange?: (on: boolean) => void;
   private subtitleLayoutOn = false;
   private onCaptionHud?: (payload: CaptionHudPayload) => void;
-  private onCaptionStyleChange?: (style: CaptionStyle) => void;
+  private onCaptionStyleChange?: (changes: Partial<CaptionStyle>, save: boolean) => void;
   private onCaptionPreferenceChange?: (pref: CaptionLanguagePreference) => void;
   private decorateCaptionDialog?: (overlay: HTMLElement) => void;
   private providerFlags: MediaProviderFlags = defaultMediaProviderFlags();
@@ -753,9 +754,9 @@ export class MediaFeaturesController {
       style: this.captionStyle,
       signal: this.dialogAbort.signal,
       returnFocus: this.ccBtn,
-      onChange: (style) => {
-        this.setCaptionStyle(style);
-        this.onCaptionStyleChange?.(style);
+      onChange: (changes, save) => {
+        this.setCaptionStyle({ ...this.captionStyle, ...changes });
+        this.onCaptionStyleChange?.(changes, save);
       },
       decorate: this.decorateCaptionDialog
     });

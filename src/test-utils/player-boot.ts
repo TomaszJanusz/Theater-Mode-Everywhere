@@ -49,6 +49,12 @@ export const PROVIDER_ENTRIES = ["import './test-utils/fixture-runtimes';", "imp
   "import './providers/tencent/isolated';", "import './providers/tencent/main-entry';",
   "import './providers/reddit/isolated';", "import './providers/reddit/main';"] as const;
 
+/**
+ * Bundle line for a page that saves the settings it changes: the player sends them to the background, which a fixture
+ * lacks. Call `serveSettingUpdates()` on the bundle's global once the `chrome` stub is installed.
+ */
+export const SERVE_SETTING_UPDATES = "export { serveSettingUpdates } from './test-utils/setting-update-background';";
+
 /** The player runtime and MAIN-world runtime as global `TheaterTest`, plus extra export lines a test inspects. */
 export function bundlePlayer(extraExports: readonly string[] = []): string {
   return bundleModules([

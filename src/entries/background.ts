@@ -1,3 +1,4 @@
+import { createSettingUpdateQueue, readLeftKey, readSettingUpdate, SETTING_UPDATE_ACTION } from '../core/setting-updates';
 import { SLEEP_TIMER_ACTION } from '../core/sleep-timer';
 import { installPlan, SETUP_HASH, SETUP_STATE_KEY } from '../first-run-setup';
 import { ACK_UPDATE_ACTION, isOpenOptionsRequest, type OptionsSection } from '../protocol/options-page';
@@ -82,6 +83,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area === 'local') applyLeft(Object.fromEntries(Object.entries(changes).map(([key, change]) => [key, change.newValue])));
   if (area === 'local' && changes[PENDING_UPDATE_KEY]) showUpdateBadge(changes[PENDING_UPDATE_KEY].newValue);
   if (!changes.blacklist) return;
   const tabs = await chrome.tabs.query({});
@@ -157,6 +159,18 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === SLEEP_TIMER_ACTION) void reconcileSleepTimer();
 });
 void reconcileSleepTimer();
+
+const settingUpdates = createSettingUpdateQueue({
+  read: async key => (await chrome.storage.sync.get(key))[key],
+  write: async (key, value) => { await chrome.storage.sync.set({ [key]: value }); },
+  forget: key => chrome.storage.local.remove(key)
+});
+/** Applies the updates pages left as they went, found at start or as they are stored. */
+function applyLeft(entries: Record<string, unknown> | Promise<Record<string, unknown>>): void {
+  settingUpdates.applyLeft(entries).catch((error: unknown) => console.error('[Theater Everywhere] Could not save a setting:', error));
+}
+// First in the queue: what pages left before this start is older than any message that woke the background.
+applyLeft(chrome.storage.local.get(null));
 
 const shortcutUpdates = createShortcutUpdateQueue({
   read: async () => withShortcutDefaults((await chrome.storage.sync.get('shortcuts')).shortcuts),
@@ -262,6 +276,19 @@ chrome.runtime.onMessage.addListener((message: any, _sender: chrome.runtime.Mess
   }
   if (message?.action === 'get-language-catalog') {
     loadLanguageCatalog(message.locale).then(sendResponse).catch(() => sendResponse(null));
+    return true;
+  }
+  if (message?.action === SETTING_UPDATE_ACTION) {
+    const update = readSettingUpdate(message.update);
+    const key = readLeftKey(message.key);
+    if (_sender.id !== chrome.runtime.id || !update || key === null) {
+      sendResponse(false);
+      return false;
+    }
+    settingUpdates.apply(update, key).then(() => sendResponse(true), (error: unknown) => {
+      console.error('[Theater Everywhere] Could not save a setting:', error);
+      sendResponse(false);
+    });
     return true;
   }
   if (message?.action === 'update-shortcuts') {

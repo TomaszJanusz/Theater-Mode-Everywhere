@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { BrowserContext, Page, Route } from './helpers';
-import { extensionWorker, ROOT } from './helpers';
+import { extensionWorker, ROOT, savedSyncField } from './helpers';
 
 const DISNEY = 'https://www.disneyplus.com/pl-pl/play/86e14fdb-3841-4282-ad38-07c8c4aab4b6';
 /** Hive's audio API in its measured shape, on the element as an expando; a pick lands at once here. */
@@ -104,12 +104,11 @@ export async function assertDisneyProvider(page: Page, context: BrowserContext):
     await row.click();
     await page.locator('#theater-audio-track-list .theater-cc-menu-item').filter({ hasText: 'Polski' }).click();
     await page.waitForFunction(() => (window as unknown as { selectedAudio(): number }).selectedAudio() === 14);
-    // The isolated adapter confirms by reading Hive back, after its debounce; the notice follows the accepted pick,
-    // whose preference write is already queued, so one read after it sees the write.
+    // The isolated adapter confirms by reading Hive back, after its debounce; the notice follows the accepted pick.
     await page.locator('.theater-everywhere-caption-hud [data-language-line="audio"]').filter({ hasText: 'Polski' }).waitFor();
     await exitTheater();
     const before = (saved.audioPreferenceByHost ?? {}) as Record<string, string>;
-    assert.deepEqual((await worker.evaluate(() => chrome.storage.sync.get('audioPreferenceByHost'))).audioPreferenceByHost,
+    assert.deepEqual(await savedSyncField(worker, 'audioPreferenceByHost', 'disneyplus.com', 'pl'),
       { ...before, 'disneyplus.com': 'pl' }, 'only this service\'s preference changes');
 
     for (const url of ['https://www.disneyplus.com.evil.test/play/86e14fdb-3841-4282-ad38-07c8c4aab4b6', 'https://player.example.test/play/86e14fdb-3841-4282-ad38-07c8c4aab4b6']) {

@@ -169,6 +169,25 @@ export async function extensionWorker(context: BrowserContext): Promise<Extensio
   return worker;
 }
 
+/**
+ * Resolves with the sync setting `key` once its `field` holds `value`. The player saves through the background, so
+ * storage changes a message after the page shows the change.
+ */
+export function savedSyncField(background: ExtensionBackground, key: string, field: string, value: string): Promise<Record<string, unknown>> {
+  // Callbacks stay anonymous: tsx names named ones through a `__name` helper the background does not have.
+  return background.evaluate(({ key, field, value }) => new Promise<Record<string, unknown>>(resolve => {
+    const listeners: Array<() => void> = [];
+    listeners.push(() => void chrome.storage.sync.get(key).then(data => {
+      const saved = data[key] as Record<string, unknown> | undefined;
+      if (saved?.[field] !== value) return;
+      chrome.storage.onChanged.removeListener(listeners[0]);
+      resolve(saved);
+    }));
+    chrome.storage.onChanged.addListener(listeners[0]);
+    listeners[0]();
+  }), { key, field, value });
+}
+
 export async function setBlacklist(context: BrowserContext, entries: string[]): Promise<void> {
   const worker = await extensionWorker(context);
   await worker.evaluate(async (blacklist) => {

@@ -35,7 +35,8 @@ export interface ChatControllerOptions {
   /** Move focus to the TME toggle before the hidden chat becomes inert. */
   focusToggle?: () => void;
   initialPreferences?: Partial<Record<MediaProviderId, ChatPreference>>;
-  persistPreference?: (provider: MediaProviderId, preference: ChatPreference) => void;
+  /** `changed` names the one field this save is for; the others are what this page shows. */
+  persistPreference?: (provider: MediaProviderId, preference: ChatPreference, changed: keyof ChatPreference) => void;
 }
 
 interface MemoryPreference {
@@ -148,7 +149,7 @@ export class ChatController {
       const preference = this.ensurePreference(previous.provider, false);
       preference.visible = false;
       preference.visibilityLocked = true;
-      this.persist(previous.provider);
+      this.persist(previous.provider, 'visible');
     }
     this.apply(surface);
     this.openNativeChat();
@@ -190,7 +191,7 @@ export class ChatController {
     const preference = this.ensurePreference(provider, this.current.surface?.initiallyVisible ?? null);
     if (preference.width === next) return;
     preference.width = next;
-    this.persist(provider);
+    this.persist(provider, 'width');
     // A drag calls this once per frame; only the geometry depends on the width, so skip detection.
     this.publish(this.current.surface);
   }
@@ -203,7 +204,7 @@ export class ChatController {
     const next = normalizeChatTheme(theme);
     if (preference.theme === next) return;
     preference.theme = next;
-    this.persist(provider);
+    this.persist(provider, 'theme');
     this.refresh();
   }
 
@@ -602,7 +603,7 @@ export class ChatController {
     preference.visible = visible;
     preference.visibilityLocked = true;
     preference.seeded = true;
-    this.persist(provider);
+    this.persist(provider, 'visible');
     this.refresh();
   }
 
@@ -622,10 +623,10 @@ export class ChatController {
     this.scheduleStructureRefresh();
   }
 
-  private persist(provider: MediaProviderId): void {
+  private persist(provider: MediaProviderId, changed: keyof ChatPreference): void {
     const preference = this.memory.get(provider);
     if (!preference) return;
-    this.options.persistPreference?.(provider, { visible: preference.visible, width: preference.width, theme: preference.theme });
+    this.options.persistPreference?.(provider, { visible: preference.visible, width: preference.width, theme: preference.theme }, changed);
   }
 
   private provider(): MediaProviderId | null {

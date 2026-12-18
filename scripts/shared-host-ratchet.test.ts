@@ -75,6 +75,7 @@ describe('what does not count', () => {
     assert.deepEqual(hits("const a = 'notnetflix.com';"), []);
     assert.deepEqual(hits("const b = 'not-twitch.tv';"), []);
     assert.deepEqual(hits("const v = 'viking';"), []);
+    assert.deepEqual(hits("const keys = ['__proto__', 'constructor', 'toString'];"), []);
   });
 
   it('ignores module specifiers; the identifiers they bind are what count', () => {

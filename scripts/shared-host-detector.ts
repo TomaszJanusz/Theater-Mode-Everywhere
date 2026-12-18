@@ -120,7 +120,8 @@ function hitsOfNode(node: ts.Node): Hit[] {
   }
   const isImportPath = ts.isStringLiteral(node) && (ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent));
   if (ts.isStringLiteralLike(node) && !isImportPath) {
-    const id = SERVICE_IDS[node.text];
+    // Own keys only: `'constructor'` or `'__proto__'` would otherwise read the prototype's members.
+    const id = Object.hasOwn(SERVICE_IDS, node.text) ? SERVICE_IDS[node.text] : undefined;
     const hits: Hit[] = id ? [{ service: id, kind: 'serviceId' }] : [];
     return [...hits, ...domainServices(node.text).map(service => ({ service, kind: 'domain' as const }))];
   }
