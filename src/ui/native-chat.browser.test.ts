@@ -5,7 +5,7 @@ import { describe, it, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Frame, Page, Route } from 'playwright';
 
 import type { ChatState } from '../chat';
-import { createSettingUpdateQueue, readSettingUpdate } from '../core/setting-updates';
+import { readSettingUpdate } from '../core/setting-updates';
 import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
 import { PROVIDER_ENTRIES, SERVE_SETTING_UPDATES, bundleModules, playerStylesheets } from '../test-utils/player-boot';
 import type { sharedTestBrowser } from '../test-utils/test-browser';
@@ -1689,26 +1689,25 @@ describe('native chat browser session', () => {
     assert.equal(layout.state?.width, 440, JSON.stringify(layout.state));
     assert.deepEqual(pageErrors(page), []);
   });
-  it('flushes pending chat preferences on theater exit and immediate page reload', { skip: skipUnlessEngine('chromium'), timeout: 60_000 }, async t => {
+  it('flushes pending chat preferences on theater exit, and leaves them in storage as the page goes', { skip: skipUnlessEngine('chromium'), timeout: 60_000 }, async t => {
     const browser = pagesOf(browsers.chromium, t);
     for (const provider of ['youtube', 'twitch'] as const) {
-      for (const ending of ['exit', 'reload'] as const) {
+      for (const ending of ['exit', 'pagehide'] as const) {
         const seed = { nativeChatPreferences: { [provider]: { visible: true, width: 360, theme: 'native' } } };
         const { page, read } = await openPage(browser, {
           url: provider === 'youtube' ? YOUTUBE_WATCH : TWITCH_CHANNEL,
           youtube: youtubeDocument('visible'), twitch: twitchDocument()
         }, { width: 1280, height: 800 }, seed);
         await boot(page);
-        const mutate = () => page.evaluate(ending => {
+        const result = await page.evaluate(ending => {
           const root = document.getElementById('theater-everywhere-ui')!.shadowRoot!;
-          const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
-          const send = runtime.sendMessage;
-          // What leaves for the background, kept across the reload: an unloading page cannot wait for an answer.
-          localStorage.removeItem('tme-sent');
-          runtime.sendMessage = message => {
-            localStorage.setItem('tme-sent', JSON.stringify([...JSON.parse(localStorage.getItem('tme-sent') || '[]'), message]));
-            return send(message);
-          };
+          const extension = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown }; storage: Record<string, unknown> } }).chrome;
+          const send = extension.runtime.sendMessage;
+          // What goes to the background: a message, or an update left in local storage.
+          const sent: unknown[] = [];
+          const left: Array<Record<string, unknown>> = [];
+          extension.runtime.sendMessage = message => { sent.push(message); return send(message); };
+          extension.storage.local = { set: async (items: Record<string, unknown>) => { left.push(items); } };
           const separator = root.querySelector<HTMLElement>('.theater-chat-separator')!;
           separator.focus();
           for (let step = 0; step < 8; step++) separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true, composed: true }));
@@ -1716,25 +1715,26 @@ describe('native chat browser session', () => {
           theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
           root.querySelector<HTMLButtonElement>('.theater-chat-toggle')!.click();
           // All changes happen in one task, before the debounce can expire.
-          const pendingMessages = localStorage.getItem('tme-sent');
+          const pending = sent.length + left.length;
           if (ending === 'exit') root.querySelector<HTMLButtonElement>('.close-btn')!.click();
-          else window.location.reload();
-          return { pendingMessages };
+          else window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+          return { pending, sent, left };
         }, ending);
-        const result = ending === 'reload'
-          ? (await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), mutate()]))[1]
-          : await mutate();
-        assert.equal(result.pendingMessages, null, provider + ' should debounce ordinary changes');
-        const sent = await page.evaluate(() => JSON.parse(localStorage.getItem('tme-sent') || '[]') as Array<{ update: unknown }>);
+        assert.equal(result.pending, 0, provider + ' should debounce ordinary changes');
         const saved = { visible: false, width: 440, theme: 'dark' };
-        assert.deepEqual(sent, [{ action: 'update-setting', update: {
-          key: 'nativeChatPreferences', provider, changes: saved, shown: saved
-        } }], provider + ' should send one update, sent at once on ' + ending);
-        // The background receives a message from an unloading page; the fixture's stand-in went with the page.
-        if (ending === 'reload') {
-          await createSettingUpdateQueue({ read: async key => read()[key], write: async (key, value) => { read()[key] = value; } })
-            .apply(readSettingUpdate(sent[0].update)!);
+        const update = { key: 'nativeChatPreferences', provider, changes: saved, shown: saved };
+        if (ending === 'pagehide') {
+          // Chromium drops a message sent as the page goes while the background sleeps; a storage write survives.
+          assert.deepEqual(result.sent, [], provider + ' should send nothing as the page goes');
+          assert.equal(result.left.length, 1);
+          const [[key, entry]] = Object.entries(result.left[0]);
+          assert.match(key, /^settingUpdate:\d{13}/);
+          assert.deepEqual(readSettingUpdate(entry), update, provider + ' should leave one update the background accepts');
+          await page.close();
+          continue;
         }
+        assert.deepEqual(result.left, []);
+        assert.deepEqual(result.sent, [{ action: 'update-setting', update }], provider + ' should send one update on exit');
         await waitForSaved(read, provider, value => !value.visible && value.width === 440 && value.theme === 'dark');
         await page.reload({ waitUntil: 'load' });
         await boot(page);
@@ -1744,6 +1744,35 @@ describe('native chat browser session', () => {
         await page.close();
       }
     }
+  });
+
+  it('saves a chat change the background refused together with the next one', { skip: skipUnlessEngine('chromium'), timeout: 60_000 }, async t => {
+    const browser = pagesOf(browsers.chromium, t);
+    const seed = { nativeChatPreferences: { youtube: { visible: true, width: 360, theme: 'native' } } };
+    const { page, read } = await openPage(browser, { url: YOUTUBE_WATCH, youtube: youtubeDocument('visible') }, { width: 1280, height: 800 }, seed);
+    await boot(page);
+    await page.evaluate(() => {
+      const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
+      const send = runtime.sendMessage;
+      const sent: unknown[] = [];
+      Object.assign(window, { __sent: sent });
+      // The background refuses the first save, as when sync storage is over its quota.
+      runtime.sendMessage = message => { sent.push(message); return sent.length === 1 ? Promise.resolve(false) : send(message); };
+      const separator = document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelector<HTMLElement>('.theater-chat-separator')!;
+      separator.focus();
+      for (let step = 0; step < 2; step++) separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true, composed: true }));
+    });
+    const sent = () => page.evaluate(() => (window as unknown as { __sent: Array<{ update: { changes: object } }> }).__sent.map(message => message.update.changes));
+    await page.waitForFunction(() => (window as unknown as { __sent: unknown[] }).__sent.length === 1);
+    assert.deepEqual(await sent(), [{ width: 380 }]);
+    await page.evaluate(() => {
+      const theme = document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelector<HTMLSelectElement>('.theater-chat-theme-select')!;
+      theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.waitForFunction(() => (window as unknown as { __sent: unknown[] }).__sent.length === 2);
+    assert.deepEqual((await sent())[1], { width: 380, theme: 'dark' }, 'the refused width goes with the next change');
+    await waitForSaved(read, 'youtube', value => value.width === 380 && value.theme === 'dark');
+    assert.deepEqual(pageErrors(page), []);
   });
 
   it('keeps native service popovers clickable above the video and TME settings button regardless of insertion order', { skip: skipUnlessEngine('chromium'), timeout: 60000 }, async t => {

@@ -17,7 +17,7 @@ type Translate = (key: string, substitutions?: string | string[]) => string;
 /**
  * Mounts the caption-style dialog and reports each user change through `onChange`: only the fields it changed,
  * since the style it opened with may be older than one saved elsewhere since. A slider shows each step at once
- * and is saved when released (`save`).
+ * and is saved when released (`save`), or when the dialog closes first.
  * The returned promise resolves after the dialog is dismissed or the optional signal aborts.
  */
 export async function openCaptionOptionsDialog(options: {
@@ -47,10 +47,13 @@ export async function openCaptionOptionsDialog(options: {
   };
   paintPreview();
 
+  /** Slider steps shown but not saved yet. */
+  let unsaved: Partial<CaptionStyle> = {};
   const commit = (changes: Partial<CaptionStyle>, save = true): void => {
     if (!modal?.isOpen) return;
     Object.assign(current, changes);
     paintPreview();
+    unsaved = save ? {} : { ...unsaved, ...changes };
     options.onChange(changes, save);
   };
 
@@ -109,6 +112,7 @@ export async function openCaptionOptionsDialog(options: {
   // A family marker is for discovery/testing only; it never owns shell styles.
   modal.dialog.classList.add('theater-caption-options-dialog');
   await modal.closed;
+  if (Object.keys(unsaved).length) options.onChange(unsaved, true);
 }
 
 /** A range control reports each step (`save` false) and its release (`save` true); keys do both at once. */

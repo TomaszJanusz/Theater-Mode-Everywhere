@@ -191,7 +191,7 @@ async function newContext(engine: 'chromium' | 'firefox', t: TestContext): Promi
 
 describe('settings shared by two tabs', () => {
   for (const engine of testEngines()) {
-    it(`keeps the chat width and theme saved in a newer tab when an older tab that missed them hides its chat as the page is hidden in ${engine}`, { timeout: 60_000 }, async t => {
+    it(`keeps the chat width and theme saved in a newer tab when an older tab that missed them hides its chat in ${engine}`, { timeout: 60_000 }, async t => {
       const context = await newContext(engine, t);
       const store: Saved = { keepControlsVisible: true, nativeChatPreferences: structuredClone(SAVED_CHAT) };
       let frozen: Page | null = null;
@@ -208,11 +208,9 @@ describe('settings shared by two tabs', () => {
       await chooseChatTheme(newer, 'dark');
       await saved.chat({ width: 400, theme: 'dark' });
 
-      // Hidden, then the page is hidden within the save delay. (A test binding cannot carry the message out of a
-      // page that really unloads; native-chat.browser.test.ts checks that a reload sends it.)
+      // Saving as the page goes is covered by native-chat.browser.test.ts and the installed smoke.
       await older.bringToFront();
       await older.locator('.theater-chat-toggle').click();
-      await older.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
       const chat = await saved.chat({ visible: false });
       assert.deepEqual(chat, { visible: false, width: 400, theme: 'dark' }, 'the older tab saved only what it changed');
     });

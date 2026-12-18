@@ -9,6 +9,7 @@ import { assertAppearanceModes } from './appearance';
 import { assertAudioWorld } from './audio';
 import { assertAutoTheater } from './auto-theater';
 import { assertBilibiliProvider, assertBilibiliTvProvider } from './bilibili-providers';
+import { assertChatSavedOnExit } from './chat-exit';
 import { assertDisneyProvider } from './disney';
 import { FirefoxRemote } from './firefox-rdp';
 import { assertFreshInstall, closeInstallSetup } from './first-run-setup';
@@ -75,10 +76,12 @@ async function smokeChromium(origin: string, unpackedDir: string, scenarios: Ent
   if (!playwrightExecutable('chromium')) {
     skipLocally('Skipping smoke:chromium. Run: pnpm exec playwright install chromium firefox');
   }
+  if (process.env.THEATER_SMOKE_CHAT_EXIT_ONLY === '1') return assertChatSavedOnExit(unpackedDir, launchChromiumExtension);
   // A browser and profile of its own, started once the shared one has closed.
   if (await smokeSharedChromium(origin, unpackedDir, scenarios, clock)) {
     await assertBadgeAfterRestart(unpackedDir, launchChromiumExtension);
     await assertFreshInstall(unpackedDir, launchChromiumExtension);
+    await assertChatSavedOnExit(unpackedDir, launchChromiumExtension);
   }
 }
 
