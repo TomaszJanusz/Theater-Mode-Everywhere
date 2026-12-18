@@ -30,6 +30,8 @@ export type ProviderTimeline = {
     video: HTMLVideoElement | null,
     onClock: (published: number | null) => void
   ): (() => void) | null;
+  /** A dispatch may name another `time` than `input.target` where the host cannot land; the bar shows that one. */
   mediaSeek?(video: HTMLVideoElement, input: HostSeekInput): HostSeekDispatch | null;
+  /** A dispatch that names a `time` cannot go live now (an ad); the bar shows that time instead of the edge. */
   liveSeek?(video: HTMLVideoElement): HostSeekDispatch | null;
 };

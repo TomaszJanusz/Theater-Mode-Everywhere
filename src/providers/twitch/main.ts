@@ -1,6 +1,7 @@
 import { providerRuntime } from '../provider-api';
 
 import { twitchChat } from './chat';
+import { handleTwitchDvrSeek, installTwitchDvr } from './dvr-main';
 import { installTwitchMain, probeTwitch, twitchNetworkHarvest } from './harvest';
 import { installTwitchNavigation } from './navigation';
 import { installTwitchQuality } from './quality-main';
@@ -13,9 +14,11 @@ providerRuntime('main')?.register({
   chat: twitchChat,
   harvest: twitchNetworkHarvest,
   probe: probeTwitch,
+  seek: handleTwitchDvrSeek,
   install() {
     installTwitchMain();
     installTwitchNavigation();
     installTwitchQuality();
+    installTwitchDvr();
   }
 });
