@@ -301,7 +301,7 @@ export async function assertVimeoProvider(page: Page, context: BrowserContext): 
     }
     // The real vimeo.com clip page is a Next.js app without a playerConfig; its router names the clip.
     await assertAutoTheaterEntry(page, context, 'vimeo', { url: VIMEO_CLIP, navigate: page => page.evaluate('window.spaTo("654321")') });
-    console.log(`smoke provider scripts: Vimeo registration in both worlds, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, volume through YouTube's player, RTE off/on, subdomain and DNS dot, generic/spoofed host passed`);
+    console.log(`smoke provider scripts: Vimeo registration in both worlds, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, RTE off/on, subdomain and DNS dot, generic/spoofed host passed`);
   } finally {
     await context.unroute(hosts, handler);
     await worker.evaluate(async saved => {
@@ -484,7 +484,7 @@ export async function assertIqiyiProvider(page: Page, context: BrowserContext): 
       await page.keyboard.press('Escape');
     }
     await assertAutoTheaterEntry(page, context, 'iqiyi', { url: IQIYI });
-    console.log(`smoke provider scripts: iQIYI registration in both worlds, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, volume through YouTube's player, RTE off/on, generic/spoofed/domestic host passed`);
+    console.log(`smoke provider scripts: iQIYI registration in both worlds, first t synchronous (${first.milliseconds.toFixed(1)} ms; includes existing theater work), title through the provider, RTE off/on, generic/spoofed/domestic host passed`);
   } finally {
     await context.unroute(hosts, handler);
     await worker.evaluate(async saved => {

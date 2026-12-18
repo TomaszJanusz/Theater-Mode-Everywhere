@@ -40,6 +40,7 @@ describe('YouTube volume mapping', () => {
   it('turns the theater fraction into the whole percentage YouTube keeps', () => {
     assert.equal(toYoutubeVolume(0.6), 60);
     assert.equal(toYoutubeVolume(0.1 + 0.2 + 0.25), 55, 'float steps land on the percentage');
+    assert.equal(toYoutubeVolume(0.29), 29, 'a fraction just under the percentage rounds to it');
     assert.equal(toYoutubeVolume(1.25), 100, 'boost stays the extension\'s gain');
     assert.equal(toYoutubeVolume(-0.05), 0);
   });
@@ -103,5 +104,16 @@ describe('YouTube volume target', () => {
     target.volume = 0.7;
     assert.equal(target.volume, 0.7, 'reads follow the element from then on');
     assert.deepEqual(player.calls, ['setVolume(65)'], 'the player is not asked again');
+  });
+
+  it('leaves the mute to the element once the player ignores it', () => {
+    const player = youtubePlayer({ volume: 60 });
+    player.mute = () => { player.calls.push('mute()'); };
+    const { video, target } = bridgedVideo(player);
+    target.muted = true;
+    assert.deepEqual([video.muted, player.muted, target.muted], [true, false, true], 'the element mutes instead');
+    target.volume = 0.7;
+    assert.equal(video.volume, 0.7);
+    assert.deepEqual(player.calls, ['mute()'], 'the player is not asked again');
   });
 });

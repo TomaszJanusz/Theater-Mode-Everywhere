@@ -18,21 +18,23 @@ const browsers = { Chromium: sharedTestBrowser(chromium), Firefox: sharedTestBro
 // behind its slider and mute button) and applies them to the element itself, scaled by its loudness normalization:
 // during an ad the element sat at 16% while getVolume() said 60. Every video it starts gets the player's level again,
 // so a level written only to the element is lost at the next video. `window.yt.api = false` takes the API away
-// (another player or a changed YouTube); `window.yt.adopt = false` makes setVolume ignore the level.
+// (another player or a changed YouTube); `window.yt.adopt = false` makes setVolume ignore the level, and
+// `window.yt.throws = true` makes every call throw, as the API can while YouTube replaces its player.
 const PAGE = `<!doctype html><meta charset="utf-8"><title>YouTube volume</title>
 <style>body{margin:0;background:#111}#movie_player{width:960px;height:540px;position:relative}video{width:960px;height:540px}</style>
 <div id="movie_player" class="html5-video-player"><div class="html5-video-container"><video src="/vod.webm"></video></div></div>
 <script>
   const player = document.getElementById('movie_player');
   const video = player.querySelector('video');
-  const yt = window.yt = { level: 60, muted: false, scale: 1, api: new URLSearchParams(location.search).get('api') !== 'no', adopt: true, calls: [] };
+  const yt = window.yt = { level: 60, muted: false, scale: 1, api: new URLSearchParams(location.search).get('api') !== 'no', adopt: true, throws: false, calls: [] };
   const apply = () => { video.volume = yt.level / 100 * yt.scale; video.muted = yt.muted; };
+  const live = () => { if (yt.throws) throw new Error('the player is being replaced'); };
   if (yt.api) Object.assign(player, {
-    getVolume: () => yt.level,
-    isMuted: () => yt.muted,
-    setVolume: level => { yt.calls.push('setVolume'); if (yt.adopt) yt.level = Math.round(level); apply(); },
-    mute: () => { yt.calls.push('mute'); yt.muted = true; apply(); },
-    unMute: () => { yt.calls.push('unMute'); yt.muted = false; apply(); }
+    getVolume: () => (live(), yt.level),
+    isMuted: () => (live(), yt.muted),
+    setVolume: level => { live(); yt.calls.push('setVolume'); if (yt.adopt) yt.level = Math.round(level); apply(); },
+    mute: () => { live(); yt.calls.push('mute'); yt.muted = true; apply(); },
+    unMute: () => { live(); yt.calls.push('unMute'); yt.muted = false; apply(); }
   });
   window.nextVideo = () => new Promise(resolve => {
     video.addEventListener('loadedmetadata', () => { apply(); resolve(); }, { once: true });
@@ -45,13 +47,16 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>YouTube volume</title>
   apply();
 </script>`;
 
+const SETTINGS = { keepControlsVisible: true, volumeBoostEnabled: true };
+
+const routeYoutube = (page: Page) => page.route('https://www.youtube.com/**', route => route.fulfill(
+  new URL(route.request().url()).pathname === '/vod.webm' ? { body: MEDIA, contentType: 'video/webm' } : { contentType: 'text/html', body: PAGE }));
+
 async function boot(page: Page, query = ''): Promise<void> {
-  await page.route('https://www.youtube.com/**', route => route.fulfill(new URL(route.request().url()).pathname === '/vod.webm'
-    ? { body: MEDIA, contentType: 'video/webm' }
-    : { contentType: 'text/html', body: PAGE }));
+  await routeYoutube(page);
   await page.goto(`https://www.youtube.com/watch?v=volume${query}`);
   await page.waitForFunction(() => document.querySelector('video')!.readyState >= 1);
-  await bootPlayer(page, { settings: { keepControlsVisible: true, volumeBoostEnabled: true }, mainWorld: true, bundle: bundlePlayer() });
+  await bootPlayer(page, { settings: SETTINGS, mainWorld: true, bundle: bundlePlayer() });
   await enterTheater(page);
 }
 
@@ -143,7 +148,7 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     assert.deepEqual(errors, []);
   });
 
-  it(`${name}: without YouTube's volume API, or when it ignores a level, theater volume stays the element's`, { timeout: 60_000 }, async t => {
+  it(`${name}: without YouTube's volume API, or when it ignores a level or throws, theater volume stays the element's`, { timeout: 60_000 }, async t => {
     const page = await (await browsers[name].newContext(t, { viewport: { width: 1280, height: 720 } })).newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -163,6 +168,40 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     await expectLevels(refusing, { slider: '70%', element: 70, youtube: 60 }, 'and so does every later one');
     assert.deepEqual(await refusing.evaluate(() => (window as unknown as { yt: { calls: string[] } }).yt.calls), ['setVolume'],
       'the player is asked once, then left alone');
+
+    // A throwing API is no answer: the element keeps the level, and the page reports no error of ours.
+    const throwing = await (await browsers[name].newContext(t, { viewport: { width: 1280, height: 720 } })).newPage();
+    throwing.on('pageerror', error => errors.push(error.message));
+    await boot(throwing);
+    await throwing.evaluate(() => { (window as unknown as { yt: { throws: boolean } }).yt.throws = true; });
+    await press(throwing, 'ArrowUp');
+    await expectLevels(throwing, { slider: '65%', element: 65, youtube: 60 }, 'a throwing player leaves the level to the element');
+    await press(throwing, 'm');
+    await expectLevels(throwing, { slider: '0%', elementMuted: true, youtubeMuted: false }, 'and the mute');
+    assert.deepEqual(errors, []);
+  });
+
+  it(`${name}: in a YouTube embed, the volume keys the embedding page forwards go to YouTube's player`, { timeout: 60_000 }, async t => {
+    const page = await (await browsers[name].newContext(t, { viewport: { width: 1280, height: 720 } })).newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://player.example.test/**', route => route.fulfill({ contentType: 'text/html',
+      body: '<body style="margin:0"><iframe src="https://www.youtube.com/embed/volume" style="width:1200px;height:650px;border:0"></iframe></body>' }));
+    await routeYoutube(page);
+    await page.goto('https://player.example.test/');
+    const child = page.frames().find(frame => frame !== page.mainFrame())!;
+    await child.waitForFunction(() => document.querySelector('video')!.readyState >= 1);
+    await bootPlayer(page, { settings: SETTINGS });
+    await bootPlayer(child, { settings: SETTINGS, mainWorld: true, bundle: bundlePlayer() });
+    await page.keyboard.press('t');
+    await page.locator('iframe[data-theater-everywhere]').waitFor({ state: 'attached' });
+    await child.locator('video[data-theater-everywhere]').waitFor({ state: 'attached' });
+    // The embedding page keeps the keyboard and forwards the keys to the embed's theater.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+    await page.keyboard.press('ArrowUp');
+    await child.waitForFunction(() => Math.round(document.querySelector('video')!.volume * 100) === 65);
+    assert.equal(await child.evaluate(() => (window as unknown as { yt: { level: number } }).yt.level), 65, 'the step is YouTube\'s');
     assert.deepEqual(errors, []);
   });
 }
