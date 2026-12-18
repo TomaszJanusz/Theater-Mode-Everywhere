@@ -1,3 +1,5 @@
+import type { VolumeTarget } from '../playback-surface';
+
 import { PROVIDER_CATALOG } from './catalog';
 import { descriptorMatchesHost } from './descriptor-hosts';
 import type { ProviderHooks } from './provider-api';
@@ -40,5 +42,9 @@ export const providerRegistry = createProviderRegistry(typeof window === 'undefi
 export const registeredChat = () => providerRegistry.all().find(hooks => hooks.chat)?.chat;
 export const registeredEvents = (kind: keyof NonNullable<ProviderHooks['events']>): string[] =>
   providerRegistry.all().flatMap(hooks => hooks.events?.[kind] ?? []);
+export const registeredHostVolume = (video: HTMLVideoElement): VolumeTarget | undefined => {
+  for (const hooks of providerRegistry.all()) if (hooks.hostVolume) return hooks.hostVolume(video);
+  return undefined;
+};
 export const registeredHostPlayback = (action: 'play' | 'pause', video: HTMLVideoElement): boolean =>
   providerRegistry.all().some(hooks => hooks.hostPlayback && hooks.hostPlayback(action, video));

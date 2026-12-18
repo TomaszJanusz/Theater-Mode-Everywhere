@@ -20,6 +20,7 @@ import { createYouTubeServiceActions } from './service-actions';
 import { createYouTubeSettings } from './settings';
 import { youtubeSponsorBlockSource } from './sponsorblock';
 import { youtubeTimeline } from './timeline';
+import { youtubeHostVolume } from './volume-bridge';
 import { youtubeWatchPlayback } from './watch-playback';
 
 /** Channel avatars come from YouTube's image CDN only. */
@@ -36,6 +37,7 @@ if (services) api?.register({
   launcherPlacement: youtubeLauncherPlacement,
   timeline: youtubeTimeline,
   hostPlayback: requestYoutubePlayback,
+  hostVolume: youtubeHostVolume,
   timelineMarkers: youtubeSponsorBlockSource,
   events: youtubeEvents,
   chat: { ...youtubeChat, theme: youtubeChatTheme },
