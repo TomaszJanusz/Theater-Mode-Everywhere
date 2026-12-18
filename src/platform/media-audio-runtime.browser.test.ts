@@ -4,8 +4,9 @@ import { describe, it, type TestContext } from 'node:test';
 
 import { chromium, firefox, type Page } from 'playwright';
 
-import { fixtureDataUrl, installRuntime, openWatchPage } from '../test-utils/audio-runtime-harness';
+import { AUDIO_RUNTIME_BUNDLE, fixtureDataUrl, installRuntime, openWatchPage } from '../test-utils/audio-runtime-harness';
 import { nativeAudioLaunchOptions, requireAudioSink } from '../test-utils/audio-sink';
+import { ECHO_CHAIN_BUNDLE, serveEchoWorklet } from '../test-utils/echo-worklet-server';
 import { sharedTestBrowser } from '../test-utils/test-browser';
 import { testEngines } from '../test-utils/test-engines';
 
@@ -16,6 +17,7 @@ import { testEngines } from '../test-utils/test-engines';
 // honour them and that the effects are audible in the spectrum.
 const VOD = fixtureDataUrl('vod.webm');
 const TONE = fixtureDataUrl('tone.webm');
+const echoServer = serveEchoWorklet();
 
 type NativeProbe = {
   contexts: AudioContext[]; sources: string[]; gains: GainNode[]; outputs: AudioNode[]; ready: number;
@@ -295,6 +297,109 @@ for (const engine of testEngines()) {
         assert.ok(Math.abs(reset[channel][hz] - plain[channel][hz]) < 1, `neutral settings restore ${channel} ${hz} Hz`);
       }
       assert.ok(reset.left[440] - reset.right[440] > 40, 'neutral settings restore the channel separation');
+    });
+
+    it('stops the echo worklet when off, paused or ended, and starts the next video without stale audio', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+      const context = await shared.newContext(t);
+      await requireAudioSink(context);
+      const page = await context.newPage();
+      await page.addInitScript('window.__name = target => target;');
+      await page.goto(`${echoServer.origin()}/`);
+      await page.evaluate(media => {
+        document.documentElement.classList.add('theater-everywhere-html-active');
+        document.body.innerHTML = '<button id="gesture">Apply</button><video id="first" class="theater-everywhere-video-active"></video>';
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.src = media;
+        video.loop = true;
+      }, TONE);
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.readyState >= 1);
+      await observeAudio(page);
+      await page.addScriptTag({ content: ECHO_CHAIN_BUNDLE });
+      await page.addScriptTag({ content: AUDIO_RUNTIME_BUNDLE });
+      await page.evaluate(origin => {
+        const echoLoader = (window as unknown as { EchoChain: { createEchoLoader(url: () => string): unknown } }).EchoChain
+          .createEchoLoader(() => `${origin}/probe/echo-reduction.js`);
+        window.AudioRuntime.installMediaAudioRuntime(echoLoader as Parameters<typeof window.AudioRuntime.installMediaAudioRuntime>[0]);
+      }, echoServer.origin());
+
+      type EchoStat = { id: number; processCalls: number; returnedFalse: number; outputMaxFirst6: number[]; stopped: boolean; hasDsp: boolean };
+      const dumpEcho = () => page.evaluate(() => new Promise<EchoStat[]>(resolve => {
+        const global = window as unknown as { __echoInspector?: AudioWorkletNode };
+        global.__echoInspector ??= new AudioWorkletNode(window.nativeAudioProbe.contexts[0], '__echoProbe');
+        global.__echoInspector.port.onmessage = event => resolve(event.data as EchoStat[]);
+        global.__echoInspector.port.postMessage('dump');
+      }));
+      const waitEcho = async (predicate: (stats: EchoStat[]) => boolean, label: string): Promise<EchoStat[]> => {
+        const deadline = Date.now() + 10_000;
+        let latest: EchoStat[] = [];
+        while (Date.now() < deadline) {
+          latest = await dumpEcho();
+          if (predicate(latest)) return latest;
+          await page.evaluate(() => new Promise<void>(resolve => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => resolve();
+            channel.port2.postMessage(0);
+          }));
+        }
+        throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(latest)}`);
+      };
+
+      // Start playing with echo reduction active; wait until the worklet has processed live audio.
+      await page.evaluate(async () => { await document.querySelector<HTMLVideoElement>('#first')!.play(); });
+      await applyAudio(page, { theaterEcho: 'strong' });
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0]?.state === 'running');
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0].currentTime > 0.1);
+      await waitEcho(stats => stats.length === 1 && stats[0].hasDsp && stats[0].processCalls > 10, 'worklet #1 running');
+
+      // Leaving theater (echo off) while playback continues stops the worklet and drops WASM after fade-out.
+      await applyAudio(page, { theaterEcho: 'off' });
+      const afterOff = await waitEcho(stats => stats[0]?.stopped === true && !stats[0].hasDsp && stats[0].returnedFalse === 1, 'worklet #1 retired on off');
+      const callsAfterOff = afterOff[0].processCalls;
+      const offUntil = await page.evaluate(() => window.nativeAudioProbe.contexts[0].currentTime + 0.2);
+      await page.waitForFunction(until => window.nativeAudioProbe.contexts[0].currentTime >= until, offUntil);
+      assert.equal((await dumpEcho())[0].processCalls, callsAfterOff, 'a retired worklet stops being called while the video keeps playing');
+
+      // Turning echo back on starts a fresh processor; pausing releases it and suspends the context.
+      await applyAudio(page, { theaterEcho: 'strong' });
+      await waitEcho(stats => stats.length === 2 && stats[1].hasDsp && stats[1].processCalls > 10, 'worklet #2 running');
+      await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.pause());
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0].state === 'suspended');
+      await waitEcho(stats => stats[1]?.stopped === true && !stats[1].hasDsp, 'worklet #2 released on pause');
+
+      // Resuming playback brings echo back on a clean processor with no replayed buffer from before pause.
+      await page.evaluate(async () => { await document.querySelector<HTMLVideoElement>('#first')!.play(); });
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0].state === 'running');
+      const afterResume = await waitEcho(stats => stats.length === 3 && stats[2].hasDsp && stats[2].processCalls > 10, 'worklet #3 running after resume');
+      assert.equal(afterResume[1].returnedFalse, 1);
+      // Before the 896-sample startup latency fills, only float32 FFT roundoff (~1e-8) may appear, never the ~0.4 tone from before pause.
+      assert.ok(afterResume[2].outputMaxFirst6.every(level => level < 1e-4), `resume starts clean (${afterResume[2].outputMaxFirst6.join(', ')})`);
+
+      // Playing to the end suspends the context and releases the processor; the next video on the same element starts clean.
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.loop = false;
+        video.currentTime = Math.max(0, video.duration - 0.15);
+      });
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended && window.nativeAudioProbe.contexts[0].state === 'suspended');
+      await waitEcho(stats => stats[2]?.stopped === true && !stats[2].hasDsp, 'worklet #3 released on ended');
+
+      await page.evaluate(async media => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.src = media;
+        video.loop = true;
+        video.load();
+        await video.play();
+      }, TONE);
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0].state === 'running');
+      const onNextVideo = await waitEcho(stats => stats.length === 4 && stats[3].hasDsp && stats[3].processCalls > 10, 'worklet #4 running on next video');
+      assert.equal(onNextVideo[2].returnedFalse, 1);
+      assert.ok(onNextVideo[3].outputMaxFirst6.every(level => level < 1e-4), `next video starts without previous-video audio (${onNextVideo[3].outputMaxFirst6.join(', ')})`);
+
+      await page.evaluate(() => {
+        (window as unknown as { __echoInspector?: AudioWorkletNode }).__echoInspector?.port.close();
+        document.querySelector<HTMLVideoElement>('#first')!.remove();
+      });
+      await page.waitForFunction(() => window.nativeAudioProbe.contexts[0].state === 'closed');
     });
   });
 }

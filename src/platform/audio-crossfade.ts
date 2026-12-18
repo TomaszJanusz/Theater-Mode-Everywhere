@@ -5,7 +5,7 @@ export const AUDIO_FADE_SECONDS = 0.03;
  * keeps its full level that long and the fade starts after it; fading at once would lower the sound and
  * then let it jump back when the effect's output arrives.
  */
-type Stage = { input: AudioNode; output: AudioNode; latency?: number };
+type Stage = { input: AudioNode; output: AudioNode; latency?: number; onDetach?: () => void };
 type Scheduler = { set(callback: () => void, delay: number): unknown; clear(handle: unknown): void };
 const scheduler: Scheduler = {
   set: (callback, delay) => setTimeout(callback, delay),
@@ -39,6 +39,7 @@ export function createAudioCrossfade(ctx: BaseAudioContext, effect: Stage, timer
     input.disconnect(effect.input);
     effect.output.disconnect(wet);
     connected = false;
+    if (effect.onDetach) effect.onDetach();
   };
   const finish = () => {
     cancel();
@@ -63,8 +64,12 @@ export function createAudioCrossfade(ctx: BaseAudioContext, effect: Stage, timer
   return {
     input,
     output,
-    setActive(next: boolean) {
-      if (disposed || active === next) return;
+    setActive(next: boolean, immediate = false) {
+      if (disposed) return;
+      if (active === next) {
+        if (immediate && connected && !active) finish();
+        return;
+      }
       const current = mix();
       cancel();
       active = next;
@@ -78,7 +83,7 @@ export function createAudioCrossfade(ctx: BaseAudioContext, effect: Stage, timer
         warm = now + (effect.latency ?? 0);
       }
       start = next ? Math.max(now, warm) : now;
-      if (ctx.state !== 'running') return finish();
+      if (immediate || ctx.state !== 'running') return finish();
       for (const [param, value, end] of [[wet.gain, current, target], [dry.gain, 1 - current, 1 - target]] as const) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(value, now);

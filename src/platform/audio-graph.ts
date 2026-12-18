@@ -63,6 +63,7 @@ export type AudioChain = {
   readonly input: AudioNode;
   readonly output: AudioNode;
   apply(settings: AudioSettings): void;
+  setIdle(idle: boolean): void;
   dispose(): void;
 };
 
@@ -231,6 +232,7 @@ export function createAudioChain(ctx: BaseAudioContext, echoSupport?: EchoSuppor
       guard.setActive(!isNeutralAudio(settings));
       ceiling.setActive(settings.bass === 'moaaarr');
     },
+    setIdle: echo.setIdle,
     dispose() {
       echo.dispose();
       voice.dispose();

@@ -32,17 +32,67 @@ export const AWAIT_ECHO_WORKLET = `
 `;
 
 /**
+ * Wraps the real worklet module with a lightweight AudioWorkletGlobalScope observer so browser tests
+ * can assert processor teardown (`process()` returning `false`, WASM dropped) even after the stage
+ * has closed the processor's own `MessagePort`.
+ */
+function probeWorkletSource(worklet: string): string {
+  return `
+    const __echoStats = [];
+    const __origRegister = globalThis.registerProcessor;
+    globalThis.registerProcessor = function(name, Processor) {
+      class Probed extends Processor {
+        constructor(...args) {
+          super(...args);
+          this.__stat = { id: __echoStats.length + 1, processCalls: 0, returnedFalse: 0, outputMaxFirst6: [], ref: this };
+          __echoStats.push(this.__stat);
+        }
+        process(inputs, outputs, parameters) {
+          this.__stat.processCalls++;
+          const keep = super.process(inputs, outputs, parameters);
+          if (!keep) this.__stat.returnedFalse++;
+          if (this.__stat.outputMaxFirst6.length < 6 && outputs[0]?.[0]) {
+            let peak = 0;
+            for (let i = 0; i < outputs[0][0].length; i++) peak = Math.max(peak, Math.abs(outputs[0][0][i]));
+            this.__stat.outputMaxFirst6.push(peak);
+          }
+          return keep;
+        }
+      }
+      return __origRegister.call(this, name, Probed);
+    };
+    class EchoProbe extends AudioWorkletProcessor {
+      constructor() {
+        super();
+        this.port.onmessage = () => {
+          this.port.postMessage(__echoStats.map(({ ref, ...rest }) => ({
+            ...rest,
+            stopped: Boolean(ref.stopped),
+            hasDsp: ref.dsp !== null && ref.dsp !== undefined
+          })));
+        };
+      }
+      process() { return true; }
+    }
+    __origRegister('__echoProbe', EchoProbe);
+    ${worklet}
+  `;
+}
+
+/**
  * Serves the real worklet module and the shipped DSP from 127.0.0.1 for the calling test file (a secure context,
  * which AudioWorklet needs; Chromium does not route worklet requests through Playwright). Any other path is an
  * empty page, with the headers `pageHeaders` returns for it. Call at module top level.
  */
 export function serveEchoWorklet(pageHeaders: (url: URL) => Record<string, string> = () => ({})): { origin(): string } {
   const worklet = bundleModules(["import './platform/echo-reduction-worklet';"], 'EchoWorklet');
+  const probed = probeWorkletSource(worklet);
   const wasm = readFileSync(new URL('../../assembly/echo-reduction.wasm', import.meta.url));
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/echo-reduction.js') response.writeHead(200, { 'content-type': 'text/javascript' }).end(worklet);
-    else if (url.pathname === '/echo-reduction.wasm') response.writeHead(200, { 'content-type': 'application/wasm' }).end(wasm);
+    else if (url.pathname === '/probe/echo-reduction.js') response.writeHead(200, { 'content-type': 'text/javascript' }).end(probed);
+    else if (url.pathname.endsWith('/echo-reduction.wasm')) response.writeHead(200, { 'content-type': 'application/wasm' }).end(wasm);
     else response.writeHead(200, { 'content-type': 'text/html', ...pageHeaders(url) }).end('<!doctype html><title>echo</title>');
   });
   let origin = '';

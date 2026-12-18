@@ -33,23 +33,32 @@ class FakeWorkletNode extends Node {
   reply(ok: boolean) { this.port.onmessage?.({ data: ok }); }
 }
 
-/** A suspended context: crossfades settle at once, so reachability shows the effective state. */
-function context() {
-  return Object.assign(new EventTarget(), { currentTime: 0, sampleRate: 48000, state: 'suspended', createGain: () => new Node() });
+/** A context whose state the test controls; defaults to suspended so fades settle synchronously. */
+function context(state: AudioContextState = 'suspended') {
+  return Object.assign(new EventTarget(), { currentTime: 0, sampleRate: 48000, state, createGain: () => new Node() });
 }
 
 function deferred() {
-  let resolve!: (bytes: ArrayBuffer) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<ArrayBuffer>((ok, fail) => { resolve = ok; reject = fail; });
-  const loader: EchoLoader & { calls: number } = Object.assign(() => { loader.calls++; return promise; }, { calls: 0 });
-  return { loader, resolve, reject };
+  const pending: Array<{ resolve(bytes: ArrayBuffer): void; reject(error: Error): void }> = [];
+  const loader: EchoLoader & { calls: number } = Object.assign(
+    () => {
+      loader.calls++;
+      return new Promise<ArrayBuffer>((resolve, reject) => { pending.push({ resolve, reject }); });
+    },
+    { calls: 0 }
+  );
+  return {
+    loader,
+    resolve: (bytes = new ArrayBuffer(8)) => pending.shift()?.resolve(bytes),
+    reject: (error: Error) => pending.shift()?.reject(error),
+    resolveAt: (index: number, bytes = new ArrayBuffer(8)) => pending[index]?.resolve(bytes)
+  };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(loader?: EchoLoader) {
-  const ctx = context();
+function setup(loader?: EchoLoader, state: AudioContextState = 'suspended') {
+  const ctx = context(state);
   let unavailable = 0;
   const stage = echoStage(ctx as unknown as BaseAudioContext, loader && { load: loader, onUnavailable: () => { unavailable++; } });
   const reaches = (node: Node) => {
@@ -69,7 +78,7 @@ function setup(loader?: EchoLoader) {
     visit(stage.input as unknown as Node);
     return seen.has(stage.output as unknown as Node);
   };
-  return { stage, reaches, audible, unavailable: () => unavailable };
+  return { stage, ctx, reaches, audible, unavailable: () => unavailable };
 }
 
 describe('echo reduction stage', () => {
@@ -80,29 +89,139 @@ describe('echo reduction stage', () => {
   });
   afterEach(() => { (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = original; });
 
-  it('loads nothing while off, and stays dry until the worklet has compiled the DSP', async () => {
+  it('loads nothing while off, releases the worklet when turned off, and creates a fresh one on reentry', async () => {
     const { loader, resolve } = deferred();
     const { stage, reaches } = setup(loader);
     stage.set('off');
     assert.equal(loader.calls, 0, 'off never loads the worklet');
     stage.set('light');
     stage.set('strong');
-    assert.equal(loader.calls, 1, 'one load per stage');
+    assert.equal(loader.calls, 1, 'one load while compiling');
     resolve(new ArrayBuffer(8));
     await flush();
+    const [first] = FakeWorkletNode.created;
+    assert.ok(first.sent[0] instanceof ArrayBuffer, 'the bytes go first');
+    assert.equal(reaches(first), false, 'still dry while the worklet compiles');
+    first.reply(true);
+    assert.equal(reaches(first), true);
+    assert.deepEqual(first.sent.at(-1), 'strong', 'the level chosen meanwhile applies');
+
+    stage.set('off');
+    assert.equal(reaches(first), false, 'off disconnects the worklet');
+    assert.equal(first.sent.at(-1), null, 'off tells the processor to stop');
+    assert.equal(first.closed, true, 'and closes its port');
+
+    stage.set('light');
+    assert.equal(loader.calls, 2, 'turning back on creates a fresh processor');
+    resolve(new ArrayBuffer(8));
+    await flush();
+    const [, second] = FakeWorkletNode.created;
+    second.reply(true);
+    assert.deepEqual(second.sent.at(-1), 'light');
+    assert.equal(reaches(second), true);
+
+    stage.dispose();
+    assert.equal(second.sent.at(-1), null);
+    assert.equal(second.closed, true);
+  });
+
+  it('keeps the worklet during fade-out on a running context and releases it once detached', async () => {
+    const { loader, resolve } = deferred();
+    const { stage, ctx, reaches } = setup(loader, 'running');
+    stage.set('strong');
+    resolve();
+    await flush();
     const [node] = FakeWorkletNode.created;
-    assert.ok(node.sent[0] instanceof ArrayBuffer, 'the bytes go first');
-    assert.equal(reaches(node), false, 'still dry while the worklet compiles');
     node.reply(true);
     assert.equal(reaches(node), true);
-    assert.deepEqual(node.sent.at(-1), 'strong', 'the level chosen meanwhile applies');
+
+    // Turning off starts a fade; reenabling before detach reuses the warm processor.
     stage.set('off');
-    assert.equal(reaches(node), false, 'off disconnects the worklet');
+    assert.equal(node.closed, false, 'the processor stays alive while fading out');
     stage.set('light');
-    assert.deepEqual(node.sent.at(-1), 'light');
-    assert.equal(reaches(node), true, 'and the same node comes back');
-    stage.dispose();
+    assert.equal(loader.calls, 1);
+    assert.equal(node.sent.at(-1), 'light');
+
+    // Once the fade settles (here via suspend), the processor is stopped and released.
+    stage.set('off');
+    ctx.state = 'suspended';
+    ctx.dispatchEvent(new Event('statechange'));
+    assert.equal(node.sent.at(-1), null);
     assert.equal(node.closed, true);
+    assert.equal(reaches(node), false);
+    stage.dispose();
+  });
+
+  it('cancels an in-flight load or compile when turned off before ready', async () => {
+    const first = deferred();
+    const early = setup(first.loader);
+    early.stage.set('light');
+    early.stage.set('off');
+    early.stage.set('strong');
+    first.resolveAt(0);
+    await flush();
+    assert.equal(FakeWorkletNode.created.length, 0, 'the superseded load creates no node');
+    first.resolveAt(1);
+    await flush();
+    const [active] = FakeWorkletNode.created;
+    active.reply(true);
+    assert.equal(active.sent.at(-1), 'strong');
+    early.stage.dispose();
+
+    const second = deferred();
+    const compiling = setup(second.loader);
+    compiling.stage.set('light');
+    second.resolve();
+    await flush();
+    const [, unready] = FakeWorkletNode.created;
+    compiling.stage.set('off');
+    assert.equal(unready.sent.at(-1), null, 'stopping mid-compile notifies the processor');
+    assert.equal(unready.closed, true);
+    unready.reply(true);
+    assert.equal(compiling.reaches(unready), false, 'a late compile reply never connects');
+    compiling.stage.dispose();
+  });
+
+  it('releases the worklet immediately while idle and restores a fresh one when playback resumes', async () => {
+    const { loader, resolve } = deferred();
+    const { stage, reaches, audible } = setup(loader, 'running');
+    stage.setIdle(true);
+    stage.set('light');
+    assert.equal(loader.calls, 0, 'idle media loads no worklet');
+
+    stage.setIdle(false);
+    assert.equal(loader.calls, 1);
+    resolve();
+    await flush();
+    const [first] = FakeWorkletNode.created;
+    first.reply(true);
+    assert.equal(reaches(first), true);
+
+    // Pausing or ending playback detaches and stops immediately, even before the context suspends.
+    stage.setIdle(true);
+    assert.equal(first.sent.at(-1), null);
+    assert.equal(first.closed, true);
+    assert.equal(reaches(first), false);
+    assert.equal(audible(), true, 'the dry path stays open');
+
+    // Resuming loads a fresh processor with the chosen level.
+    stage.setIdle(false);
+    assert.equal(loader.calls, 2);
+    resolve();
+    await flush();
+    const [, second] = FakeWorkletNode.created;
+    second.reply(true);
+    assert.equal(second.sent.at(-1), 'light');
+    assert.equal(reaches(second), true);
+
+    // Going idle while a load is in flight cancels it.
+    stage.setIdle(true);
+    stage.setIdle(false);
+    stage.setIdle(true);
+    resolve();
+    await flush();
+    assert.equal(FakeWorkletNode.created.length, 2, 'stale resume load is discarded');
+    stage.dispose();
   });
 
   it('reports a failed compile once and stays dry for good', async () => {
@@ -122,9 +241,9 @@ describe('echo reduction stage', () => {
     assert.equal(unavailable(), 1);
   });
 
-  it('goes back to the dry path when the processor fails while the effect is on', async () => {
+  it('goes back to the dry path immediately when the processor fails while the effect is on', async () => {
     const { loader, resolve } = deferred();
-    const { stage, reaches, audible, unavailable } = setup(loader);
+    const { stage, reaches, audible, unavailable } = setup(loader, 'running');
     stage.set('strong');
     resolve(new ArrayBuffer(8));
     await flush();
@@ -139,6 +258,7 @@ describe('echo reduction stage', () => {
     stage.set('light');
     assert.equal(audible(), true, 'whatever level is chosen afterwards');
     assert.equal(unavailable(), 1);
+    stage.dispose();
   });
 
   it('reports a page that cannot load the worklet', async () => {
@@ -158,6 +278,7 @@ describe('echo reduction stage', () => {
     const first = deferred();
     const early = setup(first.loader);
     early.stage.set('light');
+    early.stage.dispose();
     early.stage.dispose();
     first.resolve(new ArrayBuffer(8));
     await flush();

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { createAudioCrossfade } from './audio-crossfade';
 
 function fixture(latency?: number) {
+  let detaches = 0;
   class Param {
     value = 1;
     ramps: number[] = [];
@@ -21,14 +22,15 @@ function fixture(latency?: number) {
   const ctx = Object.assign(new EventTarget(), { currentTime: 0, state: 'running', createGain: () => new Node() });
   let next = 0;
   const pending = new Map<number, () => void>();
-  const effect = { input: new Node(), output: new Node(), latency };
-  const fade = createAudioCrossfade(ctx as unknown as BaseAudioContext, effect as unknown as { input: AudioNode; output: AudioNode; latency?: number }, {
+  const effect = { input: new Node(), output: new Node(), latency, onDetach: () => { detaches++; } };
+  const fade = createAudioCrossfade(ctx as unknown as BaseAudioContext, effect as unknown as { input: AudioNode; output: AudioNode; latency?: number; onDetach?: () => void }, {
     set(callback) { const id = next++; pending.set(id, callback); return id; },
     clear(handle) { pending.delete(handle as number); }
   });
   const [dry] = [...(fade.input as unknown as Node).outputs];
   return {
     fade, ctx, pending, dry: dry.gain,
+    detaches: () => detaches,
     connected: () => (fade.input as unknown as Node).outputs.has(effect.input) && effect.output.outputs.size === 1,
     tick(seconds: number) { ctx.currentTime += seconds; const tasks = [...pending.values()]; pending.clear(); tasks.forEach(task => task()); }
   };
@@ -116,5 +118,38 @@ describe('audio crossfade ownership', () => {
     f.tick(1);
     assert.equal(f.connected(), false);
     assert.equal(f.pending.size, 0);
+  });
+
+  it('notifies onDetach only after fade-out completes, and detaches immediately when requested', () => {
+    const f = fixture();
+    f.fade.setActive(true);
+    f.tick(0.03);
+    f.fade.setActive(false);
+    f.tick(0.01);
+    assert.equal(f.detaches(), 0, 'still fading out');
+    f.fade.setActive(true);
+    f.tick(0.04);
+    assert.equal(f.detaches(), 0, 'reenabling before the deadline cancels retirement');
+    f.fade.setActive(false);
+    f.tick(0.031);
+    assert.equal(f.detaches(), 1);
+
+    // Immediate detach settles even on a running context, both from active and mid-fade-out.
+    f.fade.setActive(true);
+    f.tick(0.03);
+    f.fade.setActive(false, true);
+    assert.equal(f.connected(), false);
+    assert.equal(f.dry.value, 1);
+    assert.equal(f.pending.size, 0);
+    assert.equal(f.detaches(), 2);
+
+    f.fade.setActive(true);
+    f.tick(0.03);
+    f.fade.setActive(false);
+    f.tick(0.01);
+    f.fade.setActive(false, true);
+    assert.equal(f.connected(), false);
+    assert.equal(f.pending.size, 0);
+    assert.equal(f.detaches(), 3);
   });
 });

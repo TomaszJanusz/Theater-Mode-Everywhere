@@ -92,12 +92,13 @@ const RENDER = `(async ({ echo, seconds, origin }) => {
 const render = (page: Page, echo: 'off' | 'light' | 'strong', seconds = 4) =>
   page.evaluate(`${RENDER}(${JSON.stringify({ echo, seconds, origin: server.origin() })})`) as Promise<Result>;
 
-type Entry = { unavailable: boolean; lowest: number; step: number };
+type Entry = { unavailable: boolean; created: number; on: number; lowest: number; step: number };
 
 /**
- * A steady level through the echo stage alone, which is turned off and, at 0.5 s, on again while the
- * context renders. Reports the lowest output and the largest step between two samples in the 60 ms after
- * it comes on. Without an echo to remove, the DSP passes the level for longer than that.
+ * A steady level through the echo stage alone, which is turned off (releasing its first worklet)
+ * and, at 0.5 s, on again (compiling a fresh worklet) while the context renders. Reports the lowest
+ * output and the largest step between two samples in the 60 ms after the recreated worklet connects.
+ * Without an echo to remove, the DSP passes the level for longer than that.
  */
 const ENTER = `(async ({ origin }) => {
   const rate = 48000, n = rate;
@@ -106,7 +107,28 @@ const ENTER = `(async ({ origin }) => {
   for (let ch = 0; ch < 2; ch++) buffer.getChannelData(ch).fill(0.4);
   const source = ctx.createBufferSource();
   source.buffer = buffer;
-  ${AWAIT_ECHO_WORKLET}
+  let on = 0, created = 0, answered;
+  const answer = new Promise(resolve => { answered = resolve; });
+  const NativeWorkletNode = AudioWorkletNode;
+  const restoreWorkletNode = () => { window.AudioWorkletNode = NativeWorkletNode; };
+  window.AudioWorkletNode = class extends NativeWorkletNode {
+    constructor(...args) {
+      super(...args);
+      const index = ++created;
+      this.port.addEventListener('message', () => {
+        if (index === 1) {
+          const next = new MessageChannel();
+          next.port1.onmessage = () => answered();
+          next.port2.postMessage(0);
+        } else if (index === 2) {
+          // Resume before the stage's own listener runs in this dispatch, so the recreated
+          // worklet connects and fades in against a running context.
+          void ctx.resume();
+          on = Math.round(ctx.currentTime * rate);
+        }
+      });
+    }
+  };
   let unavailable = false;
   const stage = EchoChain.echoStage(ctx, {
     load: EchoChain.createEchoLoader(() => origin + '/echo-reduction.js'),
@@ -114,14 +136,12 @@ const ENTER = `(async ({ origin }) => {
   });
   source.connect(stage.input);
   stage.output.connect(ctx.destination);
-  // On once before rendering, so the worklet has compiled by the time it is turned on again.
   stage.set('strong');
   source.start();
   await answer;
-  let on = 0;
   void ctx.suspend(0.2).then(() => { stage.set('off'); void ctx.resume(); });
-  // Resumed first: the stage fades only in a running context.
-  void ctx.suspend(0.5).then(() => { void ctx.resume(); on = Math.round(ctx.currentTime * rate); stage.set('strong'); });
+  // Stay suspended while the fresh worklet compiles; the listener above resumes right before it connects.
+  void ctx.suspend(0.5).then(() => { stage.set('strong'); });
   const out = (await ctx.startRendering()).getChannelData(0);
   restoreWorkletNode();
   stage.dispose();
@@ -130,7 +150,54 @@ const ENTER = `(async ({ origin }) => {
     lowest = Math.min(lowest, out[i]);
     step = Math.max(step, Math.abs(out[i + 1] - out[i]));
   }
-  return { unavailable, lowest, step };
+  return { unavailable, created, on, lowest, step };
+})`;
+
+type ProbeStat = { id: number; processCalls: number; returnedFalse: number; stopped: boolean; hasDsp: boolean };
+type StopResult = { unavailable: boolean; stats: ProbeStat[]; maxDiff: number };
+
+/**
+ * Compiles the echo stage, then turns it off or marks it idle before rendering 1 s (375 quanta).
+ * Proves that both engines retire the processor (at most one `process()` returning `false`, WASM
+ * dropped) and pass the dry signal through untouched.
+ */
+const STOP_WHEN_INACTIVE = `(async ({ origin, mode }) => {
+  const rate = 48000, n = rate;
+  const ctx = new OfflineAudioContext(2, n, rate);
+  const buffer = ctx.createBuffer(2, n, rate);
+  for (let ch = 0; ch < 2; ch++) buffer.getChannelData(ch).fill(0.3);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  ${AWAIT_ECHO_WORKLET}
+  let unavailable = false;
+  const stage = EchoChain.echoStage(ctx, {
+    load: EchoChain.createEchoLoader(() => origin + '/probe/echo-reduction.js'),
+    onUnavailable: () => { unavailable = true; answered(); }
+  });
+  source.connect(stage.input);
+  stage.output.connect(ctx.destination);
+  stage.set('strong');
+  source.start();
+  await answer;
+  restoreWorkletNode();
+  const inspector = new AudioWorkletNode(ctx, '__echoProbe');
+  if (mode === 'off') stage.set('off');
+  else stage.setIdle(true);
+  // Wait one round-trip on the worklet thread so the stop message posted before this has been handled.
+  await new Promise(resolve => {
+    inspector.port.onmessage = () => resolve();
+    inspector.port.postMessage('dump');
+  });
+  const out = (await ctx.startRendering()).getChannelData(0);
+  const stats = await new Promise(resolve => {
+    inspector.port.onmessage = event => resolve(event.data);
+    inspector.port.postMessage('dump');
+  });
+  inspector.port.close();
+  stage.dispose();
+  let maxDiff = 0;
+  for (let i = 0; i < n; i++) maxDiff = Math.max(maxDiff, Math.abs(out[i] - 0.3));
+  return { unavailable, stats, maxDiff };
 })`;
 
 describe('echo reduction in the audio chain', () => {
@@ -148,11 +215,28 @@ describe('echo reduction in the audio chain', () => {
       assert.ok(light.voice > -2.5 && strong.voice > -4.5, `the voice stays (${light.voice.toFixed(1)}, ${strong.voice.toFixed(1)} dB)`);
     });
 
+    it(`${engine}: retires the worklet and drops its WASM when turned off or idle`, async (test) => {
+      const page = await open(test, engine);
+      for (const mode of ['off', 'idle'] as const) {
+        const result = await page.evaluate(`${STOP_WHEN_INACTIVE}(${JSON.stringify({ origin: server.origin(), mode })})`) as StopResult;
+        assert.equal(result.unavailable, false);
+        assert.equal(result.stats.length, 1);
+        const [stat] = result.stats;
+        assert.equal(stat.stopped, true, `${mode}: processor marked stopped`);
+        assert.equal(stat.hasDsp, false, `${mode}: WASM instance dropped`);
+        assert.ok(stat.processCalls <= 1, `${mode}: stopped processor does not keep polling (${stat.processCalls} calls in 1 s)`);
+        assert.equal(stat.returnedFalse, stat.processCalls, `${mode}: any final process() call returns false`);
+        assert.ok(result.maxDiff < 1e-5, `${mode}: dry signal passes untouched (diff ${result.maxDiff})`);
+      }
+    });
+
     // Firefox has no OfflineAudioContext.suspend, so nothing can change while it renders offline.
     if (engine === 'chromium') it(`${engine}: comes on during sound without a dip or a jump`, async (test) => {
       const page = await open(test, engine);
       const entry = await page.evaluate(`${ENTER}(${JSON.stringify({ origin: server.origin() })})`) as Entry;
       assert.equal(entry.unavailable, false);
+      assert.equal(entry.created, 2, 'turning off released the first worklet and turning on created a fresh one');
+      assert.ok(Math.abs(entry.on - 0.5 * 48000) <= 128, `the recreated worklet faded in at 0.5 s (frame ${entry.on})`);
       // Fading to the worklet before its 896 samples of latency had passed took the level from 0.4 to 0.15
       // and let it jump back in one sample.
       assert.ok(entry.lowest > 0.39, `the level holds while the stage fades in (lowest ${entry.lowest.toFixed(3)} of 0.4)`);

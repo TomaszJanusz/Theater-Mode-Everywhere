@@ -132,7 +132,7 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
         existing.gain.gain.value = boost;
         existing.boost = boost;
       }
-      existing.lifecycle.reconcile();
+      existing.playbackChanged();
       return;
     }
     // Reset events from an old player may update its existing graph, but
@@ -170,7 +170,9 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
           video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
         }
       });
+      const isPlaying = () => !video.paused && !video.ended && video.readyState > 0;
       const gain = context.createGain();
+      chain.setIdle(!isPlaying());
       chain.apply(settings);
       gain.gain.value = boost;
       chain.output.connect(gain).connect(context.destination);
@@ -180,12 +182,15 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
         video, context, chain, source, gain, settings, boost, disposed: false,
         lifecycle: createPlaybackReconciler({
           context,
-          isPlaying: () => !video.paused && !video.ended,
+          isPlaying,
           isAttached: () => inDocument(video),
           onDetached: () => { retire(graph); refreshObservation(); },
           onError: error => console.error('[Theater Everywhere Main World] Web Audio state failed:', error)
         }),
-        playbackChanged: () => graph.lifecycle.reconcile()
+        playbackChanged: () => {
+          graph.lifecycle.reconcile();
+          if (!graph.disposed) graph.chain.setIdle(!isPlaying());
+        }
       };
       graphs.set(video, graph);
       for (const event of PLAYBACK_EVENTS) video.addEventListener(event, graph.playbackChanged);
@@ -194,7 +199,7 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
       refreshObservation();
       video.dataset.theaterBoostReady = 'true';
       window.dispatchEvent(new CustomEvent('theater-everywhere-boost-ready'));
-      graph.lifecycle.reconcile();
+      graph.playbackChanged();
     } catch (error) {
       retiredVideos.add(video);
       chain?.dispose();

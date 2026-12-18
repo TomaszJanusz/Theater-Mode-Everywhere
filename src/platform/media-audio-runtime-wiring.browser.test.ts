@@ -258,5 +258,127 @@ for (const engine of testEngines()) {
       assert.deepEqual(await page.evaluate(() => window.audioRuntimeProbe.sources), ['second']);
       assert.equal(await page.locator('#first').getAttribute('data-theater-boost-ready'), null);
     });
+
+    it('releases the echo worklet while paused, ended, emptied or off and restores it on playback', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+      const context = await shared.newContext(t);
+      const page = await context.newPage();
+      await openWatchPage(page);
+      await page.evaluate(CONTROLLED_AUDIO_CONTEXT);
+      await page.evaluate(media => {
+        Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true });
+        for (const video of document.querySelectorAll('video')) video.src = media;
+        const echoProbe = {
+          loads: 0,
+          nodes: [] as Array<{ sent: unknown[]; closed: boolean; disconnected: boolean }>
+        };
+        (window as unknown as { echoWiringProbe: typeof echoProbe }).echoWiringProbe = echoProbe;
+        (window as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = class {
+          record = { sent: [] as unknown[], closed: false, disconnected: false };
+          onprocessorerror: (() => void) | null = null;
+          port = {
+            onmessage: null as ((event: { data: boolean }) => void) | null,
+            postMessage: (message: unknown) => {
+              this.record.sent.push(message);
+              if (message instanceof ArrayBuffer) {
+                queueMicrotask(() => this.port.onmessage?.({ data: true }));
+              }
+            },
+            close: () => { this.record.closed = true; }
+          };
+          constructor() { echoProbe.nodes.push(this.record); }
+          connect(target: unknown) { return target; }
+          disconnect() { this.record.disconnected = true; }
+        };
+      }, MEDIA);
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).every(video => video.readyState >= 1));
+      await page.addScriptTag({ content: AUDIO_RUNTIME_BUNDLE });
+      await page.evaluate(() => {
+        const echoProbe = (window as unknown as { echoWiringProbe: { loads: number } }).echoWiringProbe;
+        window.AudioRuntime.installMediaAudioRuntime(() => {
+          echoProbe.loads++;
+          return Promise.resolve(new ArrayBuffer(8));
+        });
+      });
+
+      const snapshot = () => page.evaluate(() => {
+        const echoProbe = (window as unknown as {
+          echoWiringProbe: { loads: number; nodes: Array<{ sent: unknown[]; closed: boolean; disconnected: boolean }> };
+        }).echoWiringProbe;
+        return {
+          loads: echoProbe.loads,
+          contextState: window.audioRuntimeProbe.contexts[0]?.state ?? null,
+          nodes: echoProbe.nodes.map(node => ({
+            last: node.sent.at(-1) instanceof ArrayBuffer ? 'bytes' : node.sent.at(-1),
+            closed: node.closed,
+            disconnected: node.disconnected
+          }))
+        };
+      });
+
+      // Paused media creates the graph on activation, but does not allocate an echo worklet while idle.
+      await page.evaluate(() => { document.querySelector<HTMLVideoElement>('#first')!.dataset.theaterEcho = 'light'; });
+      await page.click('#gesture');
+      assert.deepEqual(await snapshot(), { loads: 0, contextState: 'suspended', nodes: [] });
+
+      // Playing loads worklet #1.
+      await page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.muted = true;
+        await video.play();
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[0]?.sent.at(-1) === 'light');
+
+      // Pausing stops and closes worklet #1 immediately.
+      await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.pause());
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'suspended');
+      assert.deepEqual((await snapshot()).nodes[0], { last: null, closed: true, disconnected: true });
+
+      // Playing resumes with a fresh worklet #2; ending playback releases it immediately.
+      await page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.loop = false;
+        video.currentTime = Math.max(0, video.duration - 0.15);
+        await video.play();
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[1]?.sent.at(-1) === 'light');
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('#first')!.ended && window.audioRuntimeProbe.contexts[0].state === 'suspended');
+      assert.deepEqual((await snapshot()).nodes[1], { last: null, closed: true, disconnected: true });
+
+      // Replaying creates worklet #3; emptying the source (even with play() in flight) releases it.
+      await page.evaluate(async () => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.currentTime = 0;
+        await video.play();
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[2]?.sent.at(-1) === 'light');
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.removeAttribute('src');
+        video.load();
+      });
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'suspended');
+      assert.deepEqual((await snapshot()).nodes[2], { last: null, closed: true, disconnected: true });
+
+      // Reloading and playing creates worklet #4; leaving theater (echo off) stops and closes it once faded out.
+      await page.evaluate(async media => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.src = media;
+        video.loop = true;
+        await video.play();
+      }, MEDIA);
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ sent: unknown[] }> } }).echoWiringProbe.nodes[3]?.sent.at(-1) === 'light');
+      await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('#first')!;
+        video.dataset.theaterEcho = 'off';
+        video.dispatchEvent(new CustomEvent('theater-everywhere-audio', { bubbles: true, composed: true }));
+        // Advance the mock audio clock past AUDIO_FADE_SECONDS so the crossfade timer finishes.
+        (window.audioRuntimeProbe.contexts[0] as unknown as { currentTime: number }).currentTime = 1;
+      });
+      await page.waitForFunction(() => (window as unknown as { echoWiringProbe: { nodes: Array<{ closed: boolean }> } }).echoWiringProbe.nodes[3]?.closed === true);
+      assert.deepEqual((await snapshot()).nodes[3], { last: null, closed: true, disconnected: true });
+
+      await page.evaluate(() => document.querySelector<HTMLVideoElement>('#first')!.remove());
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'closed');
+    });
   });
 }
