@@ -26,7 +26,7 @@ it('renders static English semantic content safely and refreshes localized dialo
     const sent: string[] = [];
     Object.assign(window, { sent, chrome: {
       runtime: { sendMessage: async ({ action, locale }: { action: string; locale: string }) => { sent.push(action); return catalogs[locale]; } },
-      storage: { local: { get: async () => ({ pendingUpdate: { version: '2.1.0', since: '2.0' } }) } }
+      storage: { local: { get: async () => ({ pendingUpdate: { version: '2.2.0', since: '2.1' } }) } }
     } });
     // Any HTML parsing in the announcement/dialog renderer fails this regression.
     Object.defineProperty(Element.prototype, 'innerHTML', { set() { throw new Error('HTML parsing is forbidden'); } });
@@ -40,50 +40,51 @@ it('renders static English semantic content safely and refreshes localized dialo
   const root = page.locator('.whats-new-content');
   assert.equal(await root.getAttribute('lang'), 'en');
   assert.equal(await root.getAttribute('dir'), 'ltr');
-  // A 2.0.8 upgrader (announced since 2.0) sees 2.1 only.
-  assert.deepEqual(await root.locator('h3 strong').allTextContents(), ['Here is Theater Mode Everywhere 2.1!']);
-  assert.equal(await root.locator(':scope > p').first().textContent(), "I'm happy to share an update that makes the end of a video feel finished, lets you tune each service on its own, and brings theater mode to a few more places.");
-  assert.equal(await root.locator(':scope > p strong').textContent(), 'the end of a video');
+  // A 2.1 upgrader (announced since 2.1) sees 2.2 only.
+  assert.deepEqual(await root.locator('h3 strong').allTextContents(), ['Here is Theater Mode Everywhere 2.2!']);
+  assert.equal(await root.locator(':scope > p').first().textContent(), "I'm happy to share 2.2. Echoey recordings are easier to listen to, the channel behind a video now sits beside its title, and YouTube playlists, video quality and a sleep timer are in the theater player.");
+  assert.equal(await root.locator(':scope > p strong').textContent(), 'the theater player');
   assert.deepEqual(await root.locator('ul > li').allTextContents(), [
-    'A proper ending: When a video ends, a calm black screen with Replay (and Next, when a playlist has one) now replaces the frozen last frame. Services with their own next-episode step, such as Netflix and Disney+, keep theirs.',
-    "YouTube recommendations: With Rich Theater Experience, the end of a YouTube video shows up to three suggestions you can pick without leaving theater mode, and YouTube's autoplay countdown appears right in our player, with Cancel. Not your thing? Turn off the Show recommendations switch under them.",
-    'Smoother, faster theater: Theater opens and closes with less of a freeze on large pages such as YouTube, and its controls bar no longer hitches as it appears and hides. It also no longer ends when a site briefly hides its player while switching videos.',
-    'New languages: 🇬🇧 English (UK), 🇨🇿 Čeština and 🇸🇰 Slovenčina are now in the language list in Settings.',
-    'Settings for each service: Service cards in Settings → Features have a new Settings button, where you can switch YouTube recommendations on or off and choose AutoTheater for that service alone.',
-    'A quick setup: A fresh install now walks you through a short setup: services, how theater mode starts, your language, the look and layout, and a few extras. Changed your mind later? Settings → About has Run setup again, and Reset to defaults for a clean start.',
-    "New services in Rich Theater Experience: SOOP, iQIYI and Rakuten Viki, with episode navigation, subtitle and audio choices and AutoTheater where the service allows it. SOOP's own chat joins you beside the video.",
-    'Audio tracks and subtitle language: Choose a dub or the original audio from the player settings on Netflix, Disney+ and YouTube, and TME remembers your language for that service. While subtitles load, the corner notice already shows which language is coming.',
-    'Speed keys: Press < and > to change the speed as you do on YouTube, or hold Seek Forward to play at 2x until you let go.',
-    'Updates stay out of your way: A new version no longer opens a tab. A NEW badge on the toolbar icon, a note in the popup and a line at the bottom of the player menu lead you here instead; open any of them and the badge goes away.',
-    "Fixes you may have noticed: AutoTheater now starts on Vimeo videos and when you expand YouTube's miniplayer, Disney+ subtitles keep following the dialogue after the audio track changes, Twitch chat no longer cuts off messages, and letter shortcuts work on Cyrillic, Greek, Hebrew and other non-Latin keyboards.",
-    "And a few smaller things: drag the edge of the chat to resize it, move around the player bar with W, A, S and D, theater on YouTube's miniplayer, and clearer keyboard shortcut names and help."
+    "Videos recorded in echoing rooms are easier to listen to with Echo reduction in the player's Audio settings (Off, Light or Strong). It works only in the range of the human voice, and only on the tail that lingers after someone stops speaking, so deep bass and most music are left as they were. If audio effects ever leave the sound noticeably behind the picture on your speakers or headphones, a note under the audio settings says by how much and how to fix it.",
+    "With Rich Theater Experience, the creator's name and avatar sit next to the title in an arrow tinted with the color of their avatar, on YouTube, Twitch, bilibili.com, SOOP, Vimeo and Patreon. Click it to open their page in a new tab while your video keeps playing, hover a collaboration to see each creator in their own color, or open a creator from YouTube's end-of-video recommendations. Prefer just the title? Turn off Channel beside the title in Settings → Appearance, or Show the channel for one service.",
+    "Keep tabs from talking over each other with Pause other tabs in Settings → Features (off by default). When the tab you're using starts playing sound, videos and music in your other tabs and windows pause automatically, even outside theater mode. Calls and muted videos are left alone, a short notification sound doesn't pause anything, and nothing resumes until you press play.",
+    "No need to leave theater mode to change Video quality on YouTube and Twitch anymore. With Rich Theater Experience on, the player's settings menu lists the resolutions the service offers alongside Auto, for both live streams and past broadcasts, and YouTube remembers your pick for the next video too.",
+    "Watching a YouTube playlist, mix or queue? A Playlist button beside Previous and Next (or Shift+Q) opens the list above the controls bar when Rich Theater Experience is on, so you can see what's next and jump to another video.",
+    "For late-night watching, set a Sleep timer in the player's settings menu (from 15 minutes up to 4 hours) or press Shift+S to step through durations, and playback pauses across your theater tabs when time is up. While it runs, a small moon beside the settings button counts down the minutes left.",
+    "Twitch live channels now work with AutoTheater, opening theater mode once a stream plays while waiting behind Twitch's content warning if there is one. On streams where Twitch offers live rewind, you can also rewind with the timeline or seek keys and click LIVE to jump back to the live edge.",
+    "Reddit joins Rich Theater Experience, so video posts show their own title instead of the page name and list their captions in the subtitles menu (turning them on automatically if Reddit's captions were on). Moving to another video post updates both, and pressing Space to play or pause now works there too.",
+    "Looking for a specific key? A new search box in Settings → Keyboard shortcuts lets you filter by action name or key combination, and pressing Esc brings the full list back.",
+    "And plenty of smaller fixes along the way: the volume you set on YouTube stays when the next video starts, a setting you change in one tab won't be overwritten by another open tab, YouTube chapters show up when you open a video from Home or search, and titles on Twitch and bilibili.com keep up when the stream or video changes."
   ]);
   // Key names are key caps (text only), not plain words.
-  assert.deepEqual(await root.locator('kbd').allTextContents(), ['<', '>', 'W', 'A', 'S', 'D']);
-  assert.deepEqual(await root.locator('li strong').allTextContents(), ['A proper ending', 'YouTube recommendations', 'Smoother, faster theater', 'New languages', 'Settings for each service', 'A quick setup', 'New services in Rich Theater Experience', 'Audio tracks and subtitle language', 'Speed keys', 'Updates stay out of your way', 'Fixes you may have noticed']);
-  assert.equal(await page.locator('.whats-new-thanks em').textContent(), 'Big thanks to @wesleyel for the groundwork behind the playback speed keys and holding Seek Forward for 2x.');
-  const profiles = page.locator('.whats-new-thanks a');
-  assert.deepEqual(await profiles.evaluateAll(links => links.map(link => ({
-    text: link.textContent, href: link.getAttribute('href'), target: link.getAttribute('target'), rel: link.getAttribute('rel')
-  }))), [
-    { text: '@wesleyel', href: 'https://github.com/wesleyel', target: '_blank', rel: 'noopener noreferrer' }
+  assert.deepEqual(await root.locator('kbd').allTextContents(), ['Shift', 'Q', 'Shift', 'S', 'Space', 'Esc']);
+  assert.deepEqual(await root.locator('li strong').allTextContents(), [
+    'Echo reduction',
+    "the creator's name and avatar sit next to the title",
+    'Pause other tabs',
+    'Video quality',
+    'Playlist',
+    'Sleep timer',
+    'Twitch live channels',
+    'Reddit',
+    'search box in Settings → Keyboard shortcuts'
   ]);
-  assert.equal(await page.getByRole('link', { name: '@wesleyel' }).count(), 1);
+  // 2.2 alone has no external contributor thanks note, so the dialog note stays hidden.
+  assert.equal(await page.locator('.whats-new-thanks').count(), 0);
+  assert.equal(await page.locator('.te-dialog-note').isHidden(), true);
   await page.locator('.te-dialog-btn-primary').focus();
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('.te-dialog-close').evaluate(el => el === document.activeElement), true, 'close button is in the focus loop');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('.te-dialog-body').evaluate(el => el === document.activeElement), true, 'shared scroll area is in the focus loop');
   await page.keyboard.press('Tab');
-  assert.equal(await page.getByRole('link', { name: '@wesleyel' }).evaluate(el => el === document.activeElement), true, '@wesleyel is in the focus loop');
+  assert.equal(await page.locator('.te-dialog-btn-primary').evaluate(el => el === document.activeElement), true, 'focus wraps back to primary button');
   const englishBody = await root.textContent();
   for (const locale of ['pl', 'ar', 'en']) {
     await page.evaluate(`Announcement.languageRuntime.set('${locale}')`);
     assert.equal(await page.locator('.te-dialog-title').textContent(), catalogs[locale].whatsNewDialogTitle.message);
     assert.equal(await page.locator('.te-dialog-btn-primary').textContent(), catalogs[locale].dialogAcknowledge.message);
     assert.equal(await root.textContent(), englishBody);
-    assert.equal(await page.locator('.whats-new-thanks').getAttribute('lang'), 'en');
-    assert.equal(await page.locator('.whats-new-thanks').getAttribute('dir'), 'ltr');
     assert.equal(await page.locator('.te-dialog-close').getAttribute('aria-label'), catalogs[locale].dialogClose.message);
   }
   // Even HTML-like text can only become text nodes; the renderer has no HTML sink.
@@ -113,25 +114,39 @@ it('renders static English semantic content safely and refreshes localized dialo
   assert.equal(await page.locator('#opener').evaluate(el => el === document.activeElement), true);
 });
 
-it('shows 2.0 below 2.1, each with its own thanks, to someone who never saw the 2.0 highlights', { skip: skipUnlessEngine('chromium'), timeout: 30_000 }, async t => {
+it('shows older releases below 2.2, keeping their thanks notes and profile links in the focus loop', { skip: skipUnlessEngine('chromium'), timeout: 30_000 }, async t => {
   const page = await (await browsers.chromium.newContext(t)).newPage();
   await page.setContent('<html><body></body></html>');
   await page.evaluate('window.__name = value => value');
   await page.evaluate(catalogs => {
     Object.assign(window, { chrome: {
       runtime: { sendMessage: async ({ locale }: { locale: string }) => catalogs[locale] },
-      storage: { local: { get: async () => ({ pendingUpdate: { version: '2.1.0', since: '1.9' } }) } }
+      storage: { local: { get: async () => ({ pendingUpdate: { version: '2.2.0', since: '1.9' } }) } }
     } });
   }, catalogs);
   await page.addScriptTag({ content: bundle });
   await page.evaluate('void Announcement.openWhatsNewDialog()');
   await page.getByRole('dialog').waitFor();
   assert.deepEqual(await page.locator('.whats-new-content h3 strong').allTextContents(),
-    ['Here is Theater Mode Everywhere 2.1!', 'Here is Theater Mode Everywhere 2.0!']);
+    ['Here is Theater Mode Everywhere 2.2!', 'Here is Theater Mode Everywhere 2.1!', 'Here is Theater Mode Everywhere 2.0!']);
   assert.deepEqual(await page.locator('.whats-new-thanks em').allTextContents(), [
     'Big thanks to @wesleyel for the groundwork behind the playback speed keys and holding Seek Forward for 2x.',
     'Big thanks to @liango2 for the idea of the always-visible interface and to Denis for the idea of automatically entering theater mode.'
   ]);
+  const profiles = page.locator('.whats-new-thanks a');
+  assert.deepEqual(await profiles.evaluateAll(links => links.map(link => ({
+    text: link.textContent, href: link.getAttribute('href'), target: link.getAttribute('target'), rel: link.getAttribute('rel')
+  }))), [
+    { text: '@wesleyel', href: 'https://github.com/wesleyel', target: '_blank', rel: 'noopener noreferrer' },
+    { text: '@liango2', href: 'https://github.com/liango2', target: '_blank', rel: 'noopener noreferrer' }
+  ]);
+  assert.equal(await page.locator('.whats-new-thanks').getAttribute('lang'), 'en');
+  assert.equal(await page.locator('.whats-new-thanks').getAttribute('dir'), 'ltr');
+  await page.locator('.te-dialog-btn-primary').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.getByRole('link', { name: '@wesleyel' }).evaluate(el => el === document.activeElement), true, '@wesleyel is in the focus loop');
 });
 
 for (const engine of testEngines()) {
@@ -141,7 +156,15 @@ for (const engine of testEngines()) {
     await page.addStyleTag({ content: readStylesheet(new URL('../options/options.css', import.meta.url)) });
     // Settings marks its root through the shared observer; this harness has no extension runtime.
     await page.addStyleTag({ content: readFileSync(new URL('../src/appearance-tokens.css', import.meta.url), 'utf8') });
-    await page.evaluate(() => { document.documentElement.dataset.motion = 'reduced'; });
+    await page.evaluate('window.__name = value => value');
+    await page.evaluate(() => {
+      document.documentElement.dataset.motion = 'reduced';
+      Object.assign(window, { chrome: {
+        runtime: { sendMessage: async () => undefined },
+        // Announced since 2.0: shows 2.2 above 2.1, whose thanks note pins below the scroll body.
+        storage: { local: { get: async () => ({ pendingUpdate: { version: '2.2.0', since: '2.0' } }) } }
+      } });
+    });
     await page.addScriptTag({ content: bundle });
     await page.locator('#opener').focus();
     await page.evaluate('void Announcement.openWhatsNewDialog()');

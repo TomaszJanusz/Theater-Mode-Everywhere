@@ -33,7 +33,7 @@ async function scrollTo(fraction: number) {
 /** The scroll shadow is painted on the body's bottom edge; it must meet the note's separator exactly. */
 const expectJoined = () => expect(Math.abs(note().getBoundingClientRect().top - body().getBoundingClientRect().bottom)).toBeLessThan(0.5);
 
-// Both releases, so the list scrolls inside the small viewport; shadow below only.
+// Every release, so the list scrolls inside the viewport; shadow below only.
 export const ScrolledTop: Story = {
   render: () => renderWhatsNew('1.9'),
   play: async () => {
@@ -63,10 +63,10 @@ export const ScrolledBottom: Story = {
 
 // Keys render as shared key caps.
 export const Keys: Story = {
-  render: () => renderWhatsNew('2.0'),
+  render: () => renderWhatsNew('2.1'),
   play: async () => {
     await stage().ready;
     const caps = [...stage().doc.querySelectorAll('.whats-new-content kbd')].map(key => key.textContent);
-    await expect(caps).toEqual(['<', '>', 'W', 'A', 'S', 'D']);
+    await expect(caps).toEqual(['Shift', 'Q', 'Shift', 'S', 'Space', 'Esc']);
   }
 };
