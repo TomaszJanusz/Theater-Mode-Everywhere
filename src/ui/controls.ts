@@ -5,6 +5,7 @@ import { DisposableScope } from '../core/disposable-scope';
 import type { PlayerCommand } from '../core/player-session';
 import type { PlaylistPanelControl } from '../core/playlist-panel';
 import { languageRuntime } from '../i18n-runtime';
+import { isBoundedDuration } from '../media-duration';
 import { captionPreferenceHost } from '../media-features/caption-preference';
 import { MediaFeaturesController } from '../media-features/controller';
 import { PREVIEW_DISPLAY_WIDTH } from '../media-features/preview-display';
@@ -1399,7 +1400,7 @@ export function createControls(
     const onProgress = () => { updatePlaybackChrome(); };
     const onDurationChange = () => {
       updatePlaybackChrome();
-      if (Number.isFinite(video.duration)) void mediaFeatures.refresh();
+      if (isBoundedDuration(video.duration)) void mediaFeatures.refresh();
     };
     const onMediaReset = () => {
       // Reloading playing media pauses it without a pause event.

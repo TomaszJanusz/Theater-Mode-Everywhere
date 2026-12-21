@@ -5,6 +5,7 @@ import { it } from 'node:test';
 
 import { chromium, firefox, type Page } from 'playwright';
 
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
 import { bootPlayer, bundlePlayer, enterTheater } from '../../test-utils/player-boot';
 import { sharedTestBrowser } from '../../test-utils/test-browser';
 import { selectTestEngines } from '../../test-utils/test-engines';
@@ -20,13 +21,15 @@ const browsers = { Chromium: sharedTestBrowser(chromium), Firefox: sharedTestBro
 // (content.dvrVideoID, isDVRUnavailable, videoPlaybackContext.dvrSeek), the seekbar's 11 above
 // `[data-a-target="player-seekbar"]` (liveDuration, advancing in real time), the media player 30 above the video-ref.
 // The fake reproduces the recorded media states, not atomic swaps:
+// - the live load's duration is `live`: Infinity as Chromium reports it, or Firefox's 64-bit microsecond maximum (measured
+//   signed out on a live channel, Firefox 155), whose seekable range ends there too;
 // - the live load's currentTime counts from the load (getStartOffset() is where it began); pausing it and starting a
-//   rewind reset it to 0 with the duration still infinite;
+//   rewind reset it to 0 with the duration still unbounded;
 // - a rewind swaps in two steps (an empty NaN load on the recording's playlist, then the finite recording) and lands
 //   a few seconds short of the target; going live swaps the same way, and getStartOffset() stays stale;
 // - dvrSeek returns to live within 20 s of the duration it is given, and seeks inside the recording once rewound.
 // The test lands each swap step (`land`), so the bar is observed between them.
-const PAGE = `<!doctype html><meta charset="utf-8"><title>somechannel - Twitch</title>
+const twitchPage = (live: number) => `<!doctype html><meta charset="utf-8"><title>somechannel - Twitch</title>
 <style>body{margin:0;background:#111}.video-player{width:960px;height:540px;position:relative}video{width:960px;height:540px}</style>
 <div class="video-player"><div data-a-target="video-ref"><video muted loop src="/vod.webm"></video></div>
 <div data-a-target="player-controls"><div><div data-a-target="player-seekbar"></div></div></div></div>
@@ -34,13 +37,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>somechannel - Twitch</
   const VOD = '2600000001';
   const video = document.querySelector('video');
   const host = window.twitch = {
-    dvr: true, channel: 'somechannel', content: 'live', loaded: 'channel', duration: Infinity, time: 87.31,
+    dvr: true, channel: 'somechannel', content: 'live', loaded: 'channel', duration: ${live}, time: 87.31,
     startOffset: 15649.85, edgeBase: 15737, edgeAt: Date.now(), recording: 15751.233,
     calls: [], writes: [], steps: [], switches: 0
   };
   const edge = () => Math.floor(host.edgeBase + (Date.now() - host.edgeAt) / 1000);
   Object.defineProperty(video, 'duration', { configurable: true, get: () => host.duration });
-  // As measured: live, the whole 2^30 s range; rewound, the recording so far; empty between loads.
+  // As measured: live, the whole 2^30 s range (Chromium) or up to the duration (Firefox); rewound, the recording so far;
+  // empty between loads.
   Object.defineProperty(video, 'seekable', { configurable: true, get: () => {
     const end = host.duration === Infinity ? 1073741824 : host.duration;
     return Number.isNaN(end) ? { length: 0 } : { length: 1, start: () => 0, end: () => end };
@@ -65,7 +69,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>somechannel - Twitch</
       host.calls.push([Math.round(target * 100) / 100, Math.round(liveDuration * 100) / 100]);
       if (liveDuration - target < 20) {
         host.content = 'live';
-        swap({ loaded: 'channel', duration: NaN, time: 0 }, { duration: Infinity, time: 0.31 });
+        swap({ loaded: 'channel', duration: NaN, time: 0 }, { duration: ${live}, time: 0.31 });
         return true;
       }
       if (host.loaded === VOD) {
@@ -113,10 +117,11 @@ type Bar = {
   calls: number[][]; writes: number[]; edge: number;
 };
 
-async function boot(page: Page): Promise<void> {
+async function boot(page: Page, live: number): Promise<void> {
+  const body = twitchPage(live);
   await page.route('https://www.twitch.tv/**', route => route.fulfill(route.request().url().endsWith('/vod.webm')
     ? { body: MEDIA, contentType: 'video/webm' }
-    : { contentType: 'text/html', body: PAGE }));
+    : { contentType: 'text/html', body }));
   await page.goto('https://www.twitch.tv/somechannel');
   await page.waitForFunction(() => document.querySelector('video')!.readyState >= 2);
   await bootPlayer(page, {
@@ -170,12 +175,12 @@ const settle = (page: Page, behind: boolean) => page.waitForFunction(behind => {
 const near = (actual: number, expected: number, tolerance: number, message: string) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual} vs ${expected}`);
 
-for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => name)) {
-  it(`${name}: Twitch live rewind seeks through Twitch from the live edge and back, behind-live in between`, { timeout: 60_000 }, async t => {
+for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => name)) for (const live of LIVE_DURATIONS) {
+  it(`${name}: Twitch live rewind seeks through Twitch from the live edge and back, behind-live in between (duration ${live})`, { timeout: 60_000 }, async t => {
     const page = await (await browsers[name].newContext(t, { viewport: { width: 1280, height: 720 } })).newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
-    await boot(page);
+    await boot(page, live);
 
     let now = await bar(page);
     assert.deepEqual([now.live, now.behind, now.locked, now.disabled], [true, false, false, 'false'], 'live at the edge, and the timeline works');
@@ -200,7 +205,7 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     near(now.value, now.edge, 1, 'the bar stays at the edge during an ad');
     await page.evaluate(() => document.querySelector('[data-a-target="video-ad-label"]')!.remove());
 
-    // Twitch pauses the live load by resetting it to 0 (duration still infinite): the bar stays at the edge.
+    // Twitch pauses the live load by resetting it to 0 (duration still unbounded): the bar stays at the edge.
     await page.evaluate(() => {
       (window as unknown as { twitch: Host }).twitch.time = 0;
       document.querySelector('video')!.dispatchEvent(new Event('pause'));
@@ -290,10 +295,10 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     assert.equal(await page.evaluate(() => document.querySelector('video')!.hasAttribute('data-te-twitch-dvr')), false);
 
     // The same element then plays a stream without rewind: today's locked live bar, and no seek reaches Twitch.
-    await page.evaluate(() => {
-      Object.assign((window as unknown as { twitch: Host }).twitch, { dvr: false, loaded: 'channel', duration: Infinity, time: 3 });
+    await page.evaluate(live => {
+      Object.assign((window as unknown as { twitch: Host }).twitch, { dvr: false, loaded: 'channel', duration: live, time: 3 });
       for (const type of ['emptied', 'loadstart', 'durationchange', 'playing']) document.querySelector('video')!.dispatchEvent(new Event(type));
-    });
+    }, live);
     await page.waitForFunction(() => {
       document.querySelector('video')!.dispatchEvent(new Event('timeupdate'));
       return document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelector('.theater-scrubber-live-locked') !== null;

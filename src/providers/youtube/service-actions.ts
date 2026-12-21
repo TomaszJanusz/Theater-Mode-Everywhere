@@ -1,4 +1,5 @@
 import type { ServiceActionSource } from '../../core/service-actions';
+import { isUnboundedDuration } from '../../media-duration';
 import { mediaProviderIntegrationEnabled, providerOffAttribute } from '../../media-features/provider-flags';
 import type { observeProviderDom } from '../dom-watch';
 import { isYouTubeHost } from '../hosts';
@@ -45,7 +46,7 @@ export function createYouTubeServiceActions(hooks: YouTubeActionHooks): ServiceA
   const countdownActions = (root: HTMLElement, route: string) => {
     const id = youtubeWatchPlayback.pageIdentity(new URL(href()));
     const video = hooks.element instanceof HTMLVideoElement ? hooks.element : root.querySelector('video');
-    const countdown = id && !video?.loop && video?.duration !== Infinity && !root.matches('.ytp-live, .ytp-live-dvr')
+    const countdown = id && !video?.loop && !(video && isUnboundedDuration(video.duration)) && !root.matches('.ytp-live, .ytp-live-dvr')
       && root.closest('ytd-watch-flexy')?.getAttribute('video-id') === id ? readYouTubeAutonav(root) : null;
     if (!countdown) { reset(); return []; }
     const key = nativeServiceActionId('youtube:autonav', route, root, countdown.play, hooks.element, hooks.elementToken) + visit;

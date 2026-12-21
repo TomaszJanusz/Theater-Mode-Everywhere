@@ -7,6 +7,7 @@ import type { EndScreenSource, PlaybackEndSource } from '../core/end-screen';
 import type { ServiceActionSource } from '../core/service-actions';
 import { CaptionRenderer } from '../media-features/caption-renderer';
 import { APPEARANCE_MODES, blockingViolations } from '../test-utils/axe';
+import { LIVE_DURATIONS } from '../test-utils/live-duration';
 
 import { ENDED_CURTAIN_CLASS, ENDED_CURTAIN_DELAY_MS, mountEndedCurtain, REPLAY_ICON } from './ended-curtain';
 import { t } from './messages';
@@ -251,8 +252,8 @@ describe('ended curtain', () => {
     }
   });
 
-  test('a live stream (infinite duration) never shows it', () => {
-    const { clock, media, curtain } = mount({ duration: Infinity });
+  test.each(LIVE_DURATIONS)('a live stream (duration %s) never shows it', duration => {
+    const { clock, media, curtain } = mount({ duration });
     media.emit('ended', true);
     clock.advance(ENDED_CURTAIN_DELAY_MS * 2);
     expect(curtain()).toBeNull();

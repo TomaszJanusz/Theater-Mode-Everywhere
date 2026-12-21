@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it, type TestContext } from 'node:test';
 
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
+
 import { handleTwitchDvrSeek, publishTwitchDvr } from './dvr-main';
 
 const VOD = '2600000001';
@@ -144,14 +146,16 @@ describe('Twitch live rewind in MAIN', () => {
     assert.ok(Math.abs(publishedEdge(video) - 15737) < 1);
   });
 
-  it('stands in the live load\'s offset only while the seekbar is missing and the element plays live', t => {
-    clock(t);
-    const { host, video } = fakeTwitch();
-    Object.assign(host, { edge: null, duration: 15751.233, time: 14994 });
-    publishTwitchDvr(video);
-    assert.equal(video.dataset.teTwitchDvr, undefined, 'a finite element is not the live load');
-    Object.assign(host, { duration: Infinity, time: 87.31 });
-    publishTwitchDvr(video);
-    assert.ok(Math.abs(publishedEdge(video) - (15649.85 + 87.31)) < 0.01);
-  });
+  for (const duration of LIVE_DURATIONS) {
+    it(`stands in the live load's offset only while the seekbar is missing and the element plays live (duration ${duration})`, t => {
+      clock(t);
+      const { host, video } = fakeTwitch();
+      Object.assign(host, { edge: null, duration: 15751.233, time: 14994 });
+      publishTwitchDvr(video);
+      assert.equal(video.dataset.teTwitchDvr, undefined, 'a finite element is not the live load');
+      Object.assign(host, { duration, time: 87.31 });
+      publishTwitchDvr(video);
+      assert.ok(Math.abs(publishedEdge(video) - (15649.85 + 87.31)) < 0.01);
+    });
+  }
 });

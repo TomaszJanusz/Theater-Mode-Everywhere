@@ -1,3 +1,4 @@
+import { isUnboundedDuration } from '../../media-duration';
 import type { MediaSeekDetail } from '../../protocol/media-seek';
 
 import {
@@ -88,7 +89,7 @@ function read(video: HTMLVideoElement, now: number): Reading | null {
 
 /**
  * The live edge now. Twitch's seekbar is the source. Only without it does the live load's `getStartOffset() +
- * currentTime` stand in, and only while the element plays an infinite live load: the player can name the live playlist
+ * currentTime` stand in, and only while the element plays an unbounded live load: the player can name the live playlist
  * while the element still plays the recording, or keep a previous broadcast's offset, and either would over-read the
  * edge. Both sources can lag (Twitch resets the live load to 0 when it pauses it or tears it down for a rewind) but
  * neither leads, so the highest of the reading and this stream's last sample, advanced to now, is the edge.
@@ -101,7 +102,7 @@ function sampleLiveEnd(video: HTMLVideoElement, liveLoad: TwitchMediaPlayer | nu
 }
 
 function liveLoadEnd(video: HTMLVideoElement, liveLoad: TwitchMediaPlayer | null): number | null {
-  if (video.duration !== Number.POSITIVE_INFINITY) return null;
+  if (!isUnboundedDuration(video.duration)) return null;
   const start = liveLoad?.getStartOffset?.();
   const position = video.currentTime;
   if (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || !Number.isFinite(position) || position <= 0) return null;

@@ -1,3 +1,4 @@
+import { isUnboundedDuration } from '../../media-duration';
 import type { WatchPlayback } from '../watch-playback';
 
 import { IQIYI_PLAYER_SELECTOR, selectedIqiyiEpisode } from './dom';
@@ -15,7 +16,7 @@ function contentVideo(doc: Document, identity: string): HTMLVideoElement | null 
   if (players.length !== 1) return null;
   const videos = players[0].querySelectorAll(':scope > video');
   const video = videos.length === 1 ? videos[0] : null;
-  if (!(video instanceof HTMLVideoElement) || video.duration === Infinity) return null;
+  if (!(video instanceof HTMLVideoElement) || isUnboundedDuration(video.duration)) return null;
   const selected = selectedIqiyiEpisode(doc)?.querySelector('a[href]')?.getAttribute('href');
   if (selected && iqiyiPlayId(new URL(selected, doc.baseURI).pathname) !== identity) return null;
   return video;

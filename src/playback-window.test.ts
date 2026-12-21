@@ -21,6 +21,7 @@ import {
 import { providerRegistry } from './providers/runtime-registration';
 import { youtubeTimeline } from './providers/youtube/timeline';
 import { youtubeWatchPlayback } from './providers/youtube/watch-playback';
+import { FIREFOX_LIVE_DURATION, LIVE_DURATIONS } from './test-utils/live-duration';
 import { releaseYouTubeNodeHost } from './test-utils/youtube-node-host';
 
 releaseYouTubeNodeHost();
@@ -392,12 +393,25 @@ describe('playback window', () => {
   });
 
   it('treats empty live media as unseekable', () => {
-    const window = playbackWindow(fakeVideo({ duration: Number.POSITIVE_INFINITY }));
-    assert.equal(window.live, true);
-    assert.equal(window.seekable, false);
-    assert.equal(window.stopsOnPause, false, 'only a host that offers no rewind turns pause into stop');
-    assert.equal(timeToRatio(0, window), 1);
-    assert.equal(isAtLiveEdge(0, window), true);
+    for (const duration of LIVE_DURATIONS) {
+      const window = playbackWindow(fakeVideo({ duration }));
+      assert.equal(window.live, true, `duration ${duration}`);
+      assert.equal(window.seekable, false);
+      assert.equal(window.stopsOnPause, false, 'only a host that offers no rewind turns pause into stop');
+      assert.equal(timeToRatio(0, window), 1);
+      assert.equal(isAtLiveEdge(0, window), true);
+    }
+  });
+
+  it('locks a live stream without rewind the same way in Chromium and Firefox', () => {
+    // A live twitch.tv channel, signed out (2026-12): Chromium reports an infinite duration and Twitch's live seekable
+    // range, Firefox 155 the microsecond maximum Twitch writes, as the duration and the end of the seekable range.
+    for (const [duration, seekableEnd] of [[Infinity, 1_073_741_824], [FIREFOX_LIVE_DURATION, FIREFOX_LIVE_DURATION]]) {
+      const video = fakeVideo({ duration, currentTime: 121.9, seekable: [{ start: 0, end: seekableEnd }] });
+      const window = playbackWindow(video);
+      assert.deepEqual(window, { start: 0, end: 0, duration: 0, seekable: false, live: true, stopsOnPause: false }, `duration ${duration}`);
+      assert.equal(seekBy(video, -10), false, 'the arrow keys do not seek within the buffer');
+    }
   });
 
   it('does not present a video with no duration yet as live', () => {

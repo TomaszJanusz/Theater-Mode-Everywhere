@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { before, describe, it, type TestContext } from 'node:test';
 
 import type * as PlaybackWindow from '../../playback-window';
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
 
 import { encodeTwitchDvrState, MIN_LIVE_REWIND_SECONDS, type TwitchDvrState } from './dvr';
 import { twitchTimeline } from './timeline';
@@ -48,13 +49,15 @@ function host(t: TestContext): Array<{ live?: boolean; time?: number }> {
 }
 
 describe('Twitch live rewind through the shared playback window', () => {
-  it('shows where a rewind from the live edge goes, not the nearer time asked for', t => {
-    const sent = host(t);
-    const video = twitchVideo({ dvrVideoId: '2600000001', phase: 'live', liveEnd: 15_737 }, { duration: Infinity, currentTime: 87 });
-    seekToMediaTime(video, 15_732);
-    assert.deepEqual(sent.map(detail => detail.time), [15_737 - MIN_LIVE_REWIND_SECONDS]);
-    assert.equal(displayMediaTime(video), 15_737 - MIN_LIVE_REWIND_SECONDS);
-  });
+  for (const duration of LIVE_DURATIONS) {
+    it(`shows where a rewind from the live edge goes, not the nearer time asked for (duration ${duration})`, t => {
+      const sent = host(t);
+      const video = twitchVideo({ dvrVideoId: '2600000001', phase: 'live', liveEnd: 15_737 }, { duration, currentTime: 87 });
+      seekToMediaTime(video, 15_732);
+      assert.deepEqual(sent.map(detail => detail.time), [15_737 - MIN_LIVE_REWIND_SECONDS]);
+      assert.equal(displayMediaTime(video), 15_737 - MIN_LIVE_REWIND_SECONDS);
+    });
+  }
 
   it('keeps a stream too young to rewind at its edge instead of showing a seek nobody sends', t => {
     const sent = host(t);
