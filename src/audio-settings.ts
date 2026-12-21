@@ -44,12 +44,18 @@ export const AUDIO_STORAGE_KEYS: Record<AudioSettingName, string> = {
 
 /**
  * Dispatched on the media element; levels travel in its data-theater-* attributes. The MAIN world
- * dispatches it too when an effect turns out unavailable there (`echoUnavailable`).
+ * dispatches it too when an effect turns out unavailable there (`echoUnavailable`), and answers it by
+ * publishing what the element's context reports about its output (`routedAudioDelay`).
  */
 export const AUDIO_SETTINGS_EVENT = 'theater-everywhere-audio';
 
+/** Announces the element's audio settings to the MAIN world and the controls, across shadow roots. */
+export function dispatchAudioSettings(media: HTMLElement): void {
+  media.dispatchEvent(new Event(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+}
+
 /** Set by the MAIN world when this page cannot run echo reduction (see `echoStage`). */
-export function echoUnavailable(media: HTMLElement): boolean {
+export function echoUnavailable(media: Pick<HTMLElement, 'dataset'>): boolean {
   return media.dataset.theaterEchoUnavailable === 'true';
 }
 const DATASET_KEYS: Record<AudioSettingName, string> = {

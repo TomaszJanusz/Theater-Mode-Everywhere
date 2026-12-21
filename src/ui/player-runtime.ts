@@ -165,10 +165,10 @@ import {
   AUDIO_BLOCK_KEYS,
   AUDIO_HUD_KEYS,
   AUDIO_SETTING_NAMES,
-  AUDIO_SETTINGS_EVENT,
   AUDIO_STORAGE_KEYS,
   audioLevelLabelKey,
   cycleAudioSetting,
+  dispatchAudioSettings,
   echoUnavailable,
   stepAudioSetting,
   DEFAULT_AUDIO_SETTINGS,
@@ -355,7 +355,7 @@ function prepareWebAudio(video: HTMLVideoElement): void {
     session.signal.removeEventListener('abort', stopProbe);
     if (!ok && !probing.signal.aborted && isCurrent()) {
       // The refusal is now known; let the controls show it.
-      video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+      dispatchAudioSettings(video);
     }
     // The source may have been replaced while probing; a new source gets its own preparation.
     if (!ok || probing.signal.aborted || !isCurrent() || (video.currentSrc || video.src) !== url) return;
@@ -390,7 +390,7 @@ let audioVideo: HTMLVideoElement | null = null;
 
 function pushAudioSettings(video: HTMLVideoElement, settings: AudioSettings): void {
   if (!writeAudioDataset(video.dataset, settings)) return;
-  video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+  dispatchAudioSettings(video);
 }
 
 function resetMediaAudio(video: HTMLVideoElement): void {
@@ -398,7 +398,7 @@ function resetMediaAudio(video: HTMLVideoElement): void {
   delete video.dataset.theaterBoostActive;
   writeAudioDataset(video.dataset, DEFAULT_AUDIO_SETTINGS);
   // Gain also belongs to the session, even when the effects were neutral.
-  video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+  dispatchAudioSettings(video);
 }
 
 /** Settings follow the theater video; any other element returns to its own sound. */

@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "إعدادات الصوت غير متاحة لهذا الفيديو"
   },
+  "audioDelayNotice": {
+    "message": "على جهاز الصوت هذا يتأخر الصوت عن الصورة بنحو $DELAY$ ملّي ثانية. لإصلاح ذلك، أوقف المؤثرات الصوتية وتضخيم الصوت ثم أعد تحميل الصفحة.",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "تعزيز الحوار: $1",
     "placeholders": {

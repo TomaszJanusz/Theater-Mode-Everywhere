@@ -82,6 +82,10 @@ describe('locale catalogs', () => {
     assert.equal(PLAYER_I18N_FALLBACKS.updateMenuLabel, english('updateMenuLabel'));
   });
 
+  it('keeps the audio delay note fallback identical to English', () => {
+    assert.equal(PLAYER_I18N_FALLBACKS.audioDelayNotice, canonical.audioDelayNotice.message.replace('$DELAY$', '$1'));
+  });
+
   it('uses valid message structures', () => {
     for (const locale of locales) validateCatalogShape(locale, readCatalog(locale));
   });
