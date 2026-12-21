@@ -10,6 +10,7 @@ import { RECIPES } from '../../../tools/host-fixtures/recipes';
 import { fixtureDocument } from '../../../tools/host-fixtures/render';
 import { readPageSignature } from '../../../tools/host-fixtures/test-utils/page-eval';
 import { defaultMediaProviderFlags } from '../../media-features/provider-flags';
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
 import { PROVIDER_ENTRIES, bundleModules } from '../../test-utils/player-boot';
 import { sharedTestBrowser } from '../../test-utils/test-browser';
 import { selectTestEngines } from '../../test-utils/test-engines';
@@ -41,7 +42,8 @@ declare global {
 
 for (const engine of selectTestEngines([chromium, firefox], engine => engine.name())) {
   const shared = sharedTestBrowser(engine);
-  it(`${engine.name()}: AutoTheater enters a live Twitch channel once per channel and broadcast`, { timeout: 60_000 }, async t => {
+  // A live stream's duration as Chromium and as Firefox report it, whichever engine runs the page.
+  for (const live of LIVE_DURATIONS) it(`${engine.name()}: AutoTheater enters a live Twitch channel once per channel and broadcast (duration ${live})`, { timeout: 60_000 }, async t => {
     if (!existsSync(engine.executablePath())) { t.skip('Browser not installed'); return; }
     const context = await shared.newContext(t, { viewport: fixture.viewport });
     const page = await context.newPage();
@@ -50,11 +52,11 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
     await page.goto('https://www.twitch.tv/somechannel');
     // The rendered fragment must reproduce what was recorded, or the assertions below prove nothing.
     assert.deepEqual(await readPageSignature(page, RECIPES[fixture.id].probes), fixture.signature);
-    await page.evaluate(media => {
+    await page.evaluate(([media, live]) => {
       const video = document.querySelector('video')!;
-      const player: Player = { login: 'somechannel', broadcast: '1001', state: 'Playing', duration: Infinity };
+      const player: Player = { login: 'somechannel', broadcast: '1001', state: 'Playing', duration: live };
       window.twitchPlayer = player;
-      // A live stream reports an infinite duration; the fixture media is a short clip.
+      // A live stream reports an unbounded duration; the fixture media is a short clip.
       Object.defineProperty(video, 'duration', { get: () => window.twitchPlayer.duration, configurable: true });
       const instance = {
         getHTMLVideoElement: () => video,
@@ -68,7 +70,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
       video.muted = true;
       video.loop = true;
       video.src = media;
-    }, MEDIA);
+    }, [MEDIA, live] as const);
     await page.waitForFunction(() => document.querySelector('video')!.readyState > 2);
     await page.addScriptTag({ content: BUNDLE });
     await page.clock.install();
@@ -121,7 +123,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
 
     // The channel goes offline and live again on the same page: a new broadcast is a new visit.
     await player({ state: 'Idle', broadcast: undefined, duration: Number.NaN }, 'emptied');
-    await player({ state: 'Playing', broadcast: '1002', duration: Infinity });
+    await player({ state: 'Playing', broadcast: '1002', duration: live });
     assert.equal((await probe()).shown, 2, 'the next broadcast announces again');
     await page.clock.runFor(5000);
     await player({});
@@ -139,7 +141,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
     assert.equal((await probe()).shown, 3);
     await page.clock.runFor(5000);
     assert.equal((await probe()).entries, 2, 'a stream with no duration yet does not enter');
-    await player({ broadcast: '2001', state: 'Playing', duration: Infinity });
+    await player({ broadcast: '2001', state: 'Playing', duration: live });
     assert.equal((await probe()).entries, 3, 'enters once the new channel plays');
     await exit();
 
@@ -162,7 +164,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
     await player({});
     // Twitch's own routes never qualify, whatever plays there.
     await navigate('/directory');
-    await player({ login: 'directory', duration: Infinity });
+    await player({ login: 'directory', duration: live });
     await page.clock.runFor(10_000);
     assert.deepEqual(await probe(), { entries: 3, active: false, shown: 4, hidden: 4 });
 
@@ -174,7 +176,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
       document.querySelector('.video-player')!.append(gate);
     });
     await navigate('/gatedchannel');
-    await player({ login: 'gatedchannel', broadcast: '4001', duration: Infinity });
+    await player({ login: 'gatedchannel', broadcast: '4001', duration: live });
     await page.clock.runFor(10_000);
     await player({});
     assert.deepEqual(await probe(), { entries: 3, active: false, shown: 4, hidden: 4 }, 'nothing over the gate');

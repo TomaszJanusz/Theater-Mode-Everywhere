@@ -1,3 +1,4 @@
+import { isUnboundedDuration } from '../../media-duration';
 import type { WatchPlayback } from '../watch-playback';
 
 import { INTL_NAVIGATE_EVENT } from './history';
@@ -28,7 +29,7 @@ function contentVideo(doc: Document, identity: string): HTMLVideoElement | null 
     if (!root?.matches('[data-ui-mode="0"], [data-ui-mode="1"]')) return null;
     const videos = root.querySelectorAll('.player-mobile-video-wrap > video');
     const video = videos.length === 1 ? videos[0] : null;
-    if (!(video instanceof HTMLVideoElement) || dash?.video !== video || video.duration === Infinity) return null;
+    if (!(video instanceof HTMLVideoElement) || dash?.video !== video || isUnboundedDuration(video.duration)) return null;
     // In-stream ads have their own surface; the host hides it explicitly after
     // completion. Unknown visibility fails closed, including ad loading.
     const ad = root.querySelector<HTMLElement>('.player-mobile-ad-container');

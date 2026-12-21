@@ -1,3 +1,4 @@
+import { isBoundedDuration, isUnboundedDuration } from '../../media-duration';
 import type { WatchPlayback } from '../watch-playback';
 
 import { twitchRewoundChannel } from './dvr-main';
@@ -36,11 +37,11 @@ function singlePlayerVideo(doc: Document): HTMLVideoElement | null {
 
 /**
  * A VOD's identity is URL-only: the player exposes no cheap, synchronous VOD id to confirm against. A
- * live stream reports an infinite duration, which rejects the previous channel's video during SPA entry.
+ * live stream reports an unbounded duration, which rejects the previous channel's video during SPA entry.
  */
 function vodVideo(doc: Document): HTMLVideoElement | null {
   const video = singlePlayerVideo(doc);
-  return video && video.duration !== Infinity ? video : null;
+  return video && !isUnboundedDuration(video.duration) ? video : null;
 }
 
 /**
@@ -54,12 +55,12 @@ function liveVideo(doc: Document, channel: string, loading: boolean): HTMLVideoE
   if (!video) return null;
   const duration = video.duration;
   const pending = loading && Number.isNaN(duration);
-  if (duration === Infinity || pending) {
+  if (isUnboundedDuration(duration) || pending) {
     const player = twitchMediaPlayer(video);
     if (player && twitchLoadedChannel(player) === channel) return video;
   }
   // Rewound (live rewind), the channel's own recording plays on the same element: finite, and no channel loaded.
-  return (Number.isFinite(duration) || pending) && twitchRewoundChannel(video) === channel ? video : null;
+  return (isBoundedDuration(duration) || pending) && twitchRewoundChannel(video) === channel ? video : null;
 }
 
 const liveChannel = (identity: string): string | null => identity.startsWith(LIVE) ? identity.slice(LIVE.length) : null;

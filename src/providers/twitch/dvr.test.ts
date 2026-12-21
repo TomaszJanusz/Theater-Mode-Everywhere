@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
+
 import {
   decodeTwitchDvrState,
   encodeTwitchDvrState,
@@ -92,12 +94,16 @@ describe('Twitch live rewind clock', () => {
   });
 
   it('trusts a published state only while the media agrees with its phase', () => {
-    assert.equal(twitchDvrMatchesMedia(live(15737), Number.POSITIVE_INFINITY), true);
+    // The live load's duration as Chromium and as Firefox report it.
+    for (const duration of LIVE_DURATIONS) {
+      assert.equal(twitchDvrMatchesMedia(live(15737), duration), true, `duration ${duration}`);
+      // A live load the state has not caught up with.
+      assert.equal(twitchDvrMatchesMedia(rewound(15902), duration), false, `duration ${duration}`);
+    }
     assert.equal(twitchDvrMatchesMedia(live(15737), 15751.233), false);
     assert.equal(twitchDvrMatchesMedia(rewound(15902), 15751.233), true);
-    // The swap's empty load and a live load the state has not caught up with.
+    // The swap's empty load.
     assert.equal(twitchDvrMatchesMedia(rewound(15902), Number.NaN), false);
-    assert.equal(twitchDvrMatchesMedia(rewound(15902), Number.POSITIVE_INFINITY), false);
     assert.equal(twitchDvrMatchesMedia(live(15737), Number.NaN), false);
   });
 
