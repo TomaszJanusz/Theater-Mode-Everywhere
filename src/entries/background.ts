@@ -1,4 +1,4 @@
-import { createSettingUpdateQueue, readLeftKey, readSettingUpdate, SETTING_UPDATE_ACTION } from '../core/setting-updates';
+import { createSettingUpdateQueue, readLeftKey, readSettingUpdate, SETTING_UPDATE_ACTION, settingArea } from '../core/setting-updates';
 import { SLEEP_TIMER_ACTION } from '../core/sleep-timer';
 import { installPlan, SETUP_HASH, SETUP_STATE_KEY } from '../first-run-setup';
 import { ACK_UPDATE_ACTION, isOpenOptionsRequest, type OptionsSection } from '../protocol/options-page';
@@ -161,8 +161,8 @@ chrome.alarms.onAlarm.addListener(alarm => {
 void reconcileSleepTimer();
 
 const settingUpdates = createSettingUpdateQueue({
-  read: async key => (await chrome.storage.sync.get(key))[key],
-  write: async (key, value) => { await chrome.storage.sync.set({ [key]: value }); },
+  read: async key => (await chrome.storage[settingArea(key)].get(key))[key],
+  write: async (key, value) => { await chrome.storage[settingArea(key)].set({ [key]: value }); },
   forget: key => chrome.storage.local.remove(key)
 });
 /** Applies the updates pages left as they went, found at start or as they are stored. */

@@ -165,8 +165,8 @@ export async function assertAudioSettings(page: Page): Promise<void> {
   await stepLayout(-toggleDirection as 1 | -1);
   await hud.filter({ hasText: startLayout }).waitFor();
 
-  // Session cleanup must bypass gain as well as the three effects, then
-  // restore the remembered boosted level without rebuilding/reloading.
+  // Session cleanup must bypass gain as well as the three effects; the next session restores
+  // the effects without rebuilding/reloading and starts at 100%: a boosted level is the session's own.
   await stepBoost(1);
   await hud.filter({ hasText: 'Volume boost: On' }).waitFor();
   await slider.evaluate((input: HTMLInputElement) => {
@@ -182,8 +182,9 @@ export async function assertAudioSettings(page: Page): Promise<void> {
   await enterTheaterFromPicture(page);
   await page.waitForFunction(() => {
     const video = document.querySelector<HTMLVideoElement>('video#player');
-    return video?.dataset.theaterLeveling === 'strong' && video.dataset.theaterBoost === '3.0000';
+    return video?.dataset.theaterLeveling === 'strong' && video.dataset.theaterBoost === '1.0';
   });
+  if (await slider.getAttribute('aria-valuetext') !== '100%') fail('Theater started above 100% after a boosted session.');
   await gear.click();
   await stepBoost(-1);
   await hud.filter({ hasText: 'Volume boost: Off' }).waitFor();

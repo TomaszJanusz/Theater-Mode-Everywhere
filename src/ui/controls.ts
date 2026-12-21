@@ -95,7 +95,6 @@ export function createControls(
   const setIcon = (el: HTMLElement, svg: string) => ctx.actions.setIcon(el, svg);
   /** Tooltip markup for a stored shortcut: one cap per key. */
   const shortcutKeys = (stored: string) => shortcutMarkup(stored, shortcutDisplayEnv());
-  const applyVolumeAndBoost = (video: PlaybackSurface, slider: number) => ctx.actions.applyVolumeAndBoost(video, slider);
   const rememberAudibleVolume = (video: PlaybackSurface, volume: number) => ctx.actions.rememberAudibleVolume(video, volume);
   const isVideoSilent = (video: PlaybackSurface) => ctx.actions.isVideoSilent(video);
   const persistCaptionPreference = (pref: Parameters<typeof ctx.actions.persistCaptionPreference>[0]) => {
@@ -303,6 +302,7 @@ export function createControls(
       barWasVisible = state.toolbarVisible;
     }));
 
+    ctx.actions.mountVolume(video);
     const volumeControl = createVolumeControl({
       video,
       scope: controlsScope,
@@ -312,7 +312,7 @@ export function createControls(
       boostReady: () => native?.dataset.theaterBoostReady === 'true',
       isSilent: () => isVideoSilent(video),
       rememberAudible: volume => rememberAudibleVolume(video, volume),
-      applyLevel: level => applyVolumeAndBoost(video, level),
+      applyLevel: level => ctx.actions.setVolumeLevel(video, level),
       toggleMute: () => ctx.actions.toggleVideoMute(video),
       stepVolume: direction => ctx.actions.adjustVolume(video, direction),
       setIcon,
