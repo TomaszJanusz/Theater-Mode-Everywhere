@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/html-vite';
 import { expect } from 'storybook/test';
 
 import { FIXTURE_UPDATE, renderPlayer, SCENARIOS, type Scenario } from '../../.storybook/player-fixture';
-import { AUDIO_SETTINGS_EVENT } from '../audio-settings';
+import { AUDIO_SETTINGS_EVENT, dispatchAudioSettings } from '../audio-settings';
 import { announcedGeneration } from '../update-notice';
 
 import { t } from './messages';
@@ -94,5 +94,24 @@ export const EchoReductionUnavailable: StoryObj<Args> = {
     await expect(row()?.querySelector('.theater-stepper')?.getAttribute('data-disabled')).toBe('true');
     await expect(row()?.textContent).toContain(t('statusUnavailable'));
     await expect(root.querySelector('.audio-voice-btn')?.closest('.theater-settings-row')?.querySelector('.theater-stepper')?.getAttribute('data-disabled')).toBe('false');
+  }
+};
+
+/**
+ * The video plays through Web Audio on an output that reports 130 ms: the MAIN world has routed it and published what
+ * its context reports, and the audio rows gain a note with the delay and how to remove it. The rows stay usable. The
+ * figure is computed in audio-latency.test.ts; audio-delay-note.browser.test.ts proves that opening the menu asks the
+ * MAIN world again and that a fast output shows nothing.
+ */
+export const AudioDelayNote: StoryObj<Args> = {
+  args: { scenario: 'settings' },
+  play: async () => {
+    await window.__playerFixture!.ready;
+    const root = window.__playerFixture!.root;
+    const video = window.__storyDocument!.querySelector('video')!;
+    Object.assign(video.dataset, { theaterBoostReady: 'true', theaterAudioOutput: '0.13 48000' });
+    dispatchAudioSettings(video);
+    await expect(root.querySelector('.theater-settings-note')?.textContent).toBe(t('audioDelayNotice', '130'));
+    await expect(root.querySelector<HTMLElement>('[data-settings-group="processing"]')?.hidden).toBe(false);
   }
 };

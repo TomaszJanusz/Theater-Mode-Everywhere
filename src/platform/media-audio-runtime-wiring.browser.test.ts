@@ -42,6 +42,9 @@ const CONTROLLED_AUDIO_CONTEXT = `(() => {
   window.AudioContext = class extends EventTarget {
     state = probe.startState;
     currentTime = 0;
+    baseLatency = 0.01;
+    outputLatency = 0;
+    sampleRate = 44100;
     destination = node();
     constructor() { super(); probe.contexts.push(this); }
     setState(state) {
@@ -212,6 +215,31 @@ for (const engine of testEngines()) {
       await applySaved('second');
       await page.waitForFunction(() => window.audioRuntimeProbe.contexts.at(-1)!.state === 'running');
       assert.deepEqual(await page.evaluate(() => window.audioRuntimeProbe.sources), ['first', 'second'], 'a reported policy allows a context that starts suspended');
+    });
+
+    it('publishes what the context reports about its output on settings events and gestures', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {
+      const page = await open(t);
+      const video = (await page.$('#first'))!;
+      // `baseLatency + outputLatency` in seconds, then the sample rate.
+      const output = async () => (await video.getAttribute('data-theater-audio-output'))?.split(' ').map(value => Number(Number(value).toFixed(6)));
+      const report = (latency: number) => page.evaluate(latency => {
+        (window.audioRuntimeProbe.contexts[0] as unknown as { outputLatency: number }).outputLatency = latency;
+      }, latency);
+      await page.evaluate(() => { document.querySelector<HTMLVideoElement>('#first')!.dataset.theaterBoost = '2'; });
+      await page.click('#gesture');
+      // Chromium reports no output latency until it has measured the device.
+      assert.deepEqual(await output(), [0.01, 44100]);
+      await report(0.125);
+      await page.evaluate(() => {
+        document.querySelector('#first')!.dispatchEvent(new CustomEvent('theater-everywhere-audio', { bubbles: true, composed: true }));
+      });
+      assert.deepEqual(await output(), [0.135, 44100], 'the controls ask with a settings event');
+      await report(0.2);
+      await page.click('#gesture');
+      assert.deepEqual(await output(), [0.21, 44100], 'any gesture refreshes it');
+      await page.evaluate(() => document.querySelector('#first')!.remove());
+      await page.waitForFunction(() => window.audioRuntimeProbe.contexts[0].state === 'closed');
+      assert.equal(await video.getAttribute('data-theater-boost-ready'), null, 'a retired graph no longer counts as routed');
     });
 
     it('uses the iframe session marker independently of its parent', { timeout: 60_000, skip: !installed && `${engine} is not installed` }, async t => {

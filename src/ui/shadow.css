@@ -1479,6 +1479,12 @@ button.theater-time-end:focus-visible,
   overflow-wrap: anywhere;
 }
 
+/* A hint after the rows reads as a sentence, starting where the rows start. */
+.theater-settings-note[data-kind="hint"] {
+  text-align: start;
+  text-transform: none;
+}
+
 .theater-settings-note[hidden],
 .theater-settings-section[hidden],
 .theater-settings-separator[hidden],

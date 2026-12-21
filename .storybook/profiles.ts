@@ -70,6 +70,8 @@ const REDUCED = new Set(['components-hud--bass', 'components-title-hud--overflow
   'components-language-notice--spinner-resolves-with-audio', 'components-language-notice--named-spinner-resolves']);
 export const NARROW_ANCHORS = ['components-control-button-tooltip--above', 'components-hud--text-only', 'components-caption-notice--status', 'components-title-hud--overflow',
   'components-youtube-end-screen--three-suggestions'];
+/** Menu stories whose subject follows the five audio rows: a 720px window shows the menu down to it. */
+const TALL = new Set(['extension-player-ui--audio-delay-note']);
 
 /** Real timer states plus animation fractions; persistent titles/loading use only frame sweeps. */
 function momentsFor(id: string): readonly Moment[] | undefined {
@@ -121,7 +123,7 @@ function settingsProfiles(): Profile[] {
 export function profilesFor(id: string, engine: 'chromium' | 'firefox' = 'chromium'): Profile[] {
   if (id === PLAYER_STORY) return playerProfiles();
   if (id.startsWith(SETTINGS_STORY_PREFIX)) return settingsProfiles();
-  const profiles = BACKDROPS.map(backdrop => environment('en', backdrop));
+  const profiles = BACKDROPS.map(backdrop => ({ ...environment('en', backdrop), ...(TALL.has(id) ? { viewport: { width: 1280, height: 720 } } : {}) }));
   const content = LOCALE_ANCHORS[id];
   if (content) for (const locale of ['de', 'ar'] as const) {
     for (const backdrop of BACKDROPS) profiles.push({ ...environment(locale, backdrop), args: content(locale) });

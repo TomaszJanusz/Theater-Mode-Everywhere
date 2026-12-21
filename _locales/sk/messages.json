@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "Nastavenia zvuku nie sú pre toto video dostupné"
   },
+  "audioDelayNotice": {
+    "message": "Na tomto zvukovom zariadení zaostáva zvuk za obrazom asi o $DELAY$ ms. Opravíte to tak, že vypnete zvukové efekty a zosilnenie hlasitosti a znova načítate stránku.",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "Zvýraznenie hlasu: $1",
     "placeholders": {
