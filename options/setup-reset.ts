@@ -2,6 +2,7 @@ import { openDialog, type OpenDialogOptions } from '../src/dialog';
 import { SETUP_STATE_KEY } from '../src/first-run-setup';
 import { t } from '../src/i18n';
 import { languageRuntime } from '../src/i18n-runtime';
+import { THEATER_VOLUME_KEY } from '../src/ui/theater-volume-settings';
 
 import { defaultSetupAnswers, resetSettingsPatch, type ResetPatch, type SetupAnswers } from './setup-answers';
 import { element } from './setup-steps';
@@ -10,7 +11,7 @@ import { setupMessage as copy } from './setup-wizard-copy';
 /** The storage a reset touches; Settings passes `chromeResetStorage()`, stories and tests a fake. */
 export interface ResetStorage {
   readSync(): Promise<Record<string, unknown>>;
-  /** Applies the sync changes, then forgets this device's setup state. */
+  /** Applies the sync changes, then forgets this device's setup state and theater volume. */
   reset(patch: ResetPatch): Promise<void>;
 }
 
@@ -20,7 +21,8 @@ export function chromeResetStorage(): ResetStorage {
     async reset({ remove, set }) {
       if (remove.length) await chrome.storage.sync.remove(remove);
       if (Object.keys(set).length) await chrome.storage.sync.set(set);
-      await chrome.storage.local.remove(SETUP_STATE_KEY);
+      // Theater starts at each site's own level again until the viewer chooses one.
+      await chrome.storage.local.remove([SETUP_STATE_KEY, THEATER_VOLUME_KEY]);
     }
   };
 }
@@ -59,7 +61,8 @@ async function confirmReset(doc: Document, signal: AbortSignal, mount: OpenDialo
 
 /**
  * The Settings card that runs the setup again or resets every setting first. A reset asks, writes only what
- * differs from a fresh install, forgets this device's setup state, and then opens the setup at its defaults.
+ * differs from a fresh install, forgets this device's setup state and theater volume, and then opens the setup at its
+ * defaults.
  */
 export function mountSetupActions(root: HTMLElement, options: SetupActionsOptions): () => void {
   const doc = root.ownerDocument;

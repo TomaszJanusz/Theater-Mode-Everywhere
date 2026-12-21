@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 
 import { DEFAULT_CAPTION_STYLE } from '../media-features/caption-style';
 
 import {
-  applySettingUpdate, createSettingUpdateQueue, readLeftKey, readSettingUpdate, type SettingUpdate
+  applySettingUpdate, createSettingUpdateQueue, deferSave, readLeftKey, readSettingUpdate, settingArea, type SettingUpdate
 } from './setting-updates';
 
 const chat = (changes: object, shown = { visible: true, width: 340, theme: 'native' }) =>
@@ -192,6 +192,54 @@ describe('setting updates', () => {
     assert.equal(writes.length, 1);
     await next.apply(chat({ width: 500 }));
     assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 500 } });
+  });
+
+  it('stores one theater volume for every service on this device: the level sent replaces the stored one, and only an audible level up to 100% is read', async () => {
+    const volume = (level: unknown) => readSettingUpdate({ key: 'theaterVolume', level });
+    assert.deepEqual(volume(0.8), { key: 'theaterVolume', level: 0.8 });
+    assert.deepEqual(volume(1), { key: 'theaterVolume', level: 1 });
+    // Silence is not saved, nor a boost gain; no number in disguise either.
+    for (const level of [0, -0.2, 1.05, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '0.8', null, undefined]) {
+      assert.equal(volume(level), null, String(level));
+    }
+    assert.equal(settingArea('theaterVolume'), 'local', 'it suits this device\'s speakers');
+    assert.equal(settingArea('captionStyle'), 'sync');
+    assert.equal(applySettingUpdate(0.3, volume(0.8)!), 0.8);
+
+    const { store, writes, storage } = fakeStorage({ theaterVolume: 0.8 });
+    const queue = createSettingUpdateQueue(storage);
+    await queue.apply(volume(0.8)!);
+    assert.deepEqual(writes, [], 'the stored level costs no write');
+    await queue.apply(volume(0.5)!);
+    assert.equal(store.theaterVolume, 0.5);
+  });
+
+  it('saves a deferred change once the viewer stops, or at once as the page leaves', (t: TestContext) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const page = new EventTarget();
+    const saved: boolean[] = [];
+    Object.defineProperty(globalThis, 'window', { value: page, configurable: true });
+    t.after(() => { Reflect.deleteProperty(globalThis, 'window'); });
+    const save = deferSave(leaving => saved.push(leaving), 1000);
+
+    save.flush();
+    assert.deepEqual(saved, [], 'nothing waits, nothing is saved');
+    for (let step = 0; step < 5; step += 1) {
+      save.schedule();
+      t.mock.timers.tick(900);
+    }
+    assert.deepEqual(saved, [], 'each change restarts the wait');
+    t.mock.timers.tick(100);
+    assert.deepEqual(saved, [false], 'one save for the whole gesture');
+    page.dispatchEvent(new Event('pagehide'));
+    assert.deepEqual(saved, [false], 'a saved change is not sent again as the page goes');
+
+    save.schedule();
+    page.dispatchEvent(new Event('pagehide'));
+    assert.deepEqual(saved, [false, true], 'a waiting change goes with the page');
+    t.mock.timers.tick(1000);
+    page.dispatchEvent(new Event('pagehide'));
+    assert.deepEqual(saved, [false, true], 'and only once');
   });
 
   it('accepts only a key a leaving page makes', () => {

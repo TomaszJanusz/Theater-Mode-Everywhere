@@ -1,7 +1,7 @@
 import { CHAT_PREFERENCES_KEY } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
-import { sendSettingUpdate } from '../core/setting-updates';
+import { deferSave, sendSettingUpdate } from '../core/setting-updates';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
 import { registeredHostPlayback, registeredHostVolume } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
@@ -14,6 +14,7 @@ import { formatRate, holdPlaybackRate, stepPlaybackRate } from './speed-control'
 
 import { isMotionReduced } from '../appearance-runtime';
 import { SPONSORBLOCK_STORAGE_KEY, resolveSponsorBlockMarkers } from './sponsorblock-settings';
+import { resolveTheaterVolume, THEATER_VOLUME_KEY } from './theater-volume-settings';
 import { announcedGeneration, PENDING_UPDATE_KEY, resolvePendingUpdate } from '../update-notice';
 import { LANGUAGE_STORAGE_KEY } from '../language';
 import { languageRuntime } from '../i18n-runtime';
@@ -534,10 +535,50 @@ function adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void {
   const current = video.logicalVolume ?? (video.muted ? 0 : video.volume);
   video.logicalVolume = nextVolumeLevel(current, direction, volumeCeiling(video, ui().volumeBoost));
   if (direction === 'up' && video.muted) video.muted = false;
-  applyVolumeAndBoost(video, video.logicalVolume);
-  rememberAudibleVolume(video, video.logicalVolume);
+  setVolumeLevel(video, video.logicalVolume);
   triggerVolumeIndicator(video.logicalVolume, video.muted, direction);
   refs.onVolumeAdjustedCallback?.();
+}
+
+/** TME's own volume ({@link THEATER_VOLUME_KEY}) as storage holds it, as far as this page knows: read, reported or sent. */
+let storedVolume: number | undefined;
+/** A level the viewer chose in this page and it has not sent yet, newer than `storedVolume`; none after a change to 0. */
+let unsavedVolume: number | undefined;
+/** The theater session's level: TME's volume at entry, or the viewer's first level in the session; none before. */
+let sessionVolume: number | undefined;
+const volumeSave = deferSave(leaving => {
+  if (!unsavedVolume) return;
+  storedVolume = unsavedVolume;
+  unsavedVolume = undefined;
+  sendSettingUpdate({ key: THEATER_VOLUME_KEY, level: storedVolume }, leaving).catch(() => {});
+}, 1000);
+
+/**
+ * Sets the session's level on a theater surface that is mounting: TME's volume at entry, whatever the service, and the
+ * session's own level at a later mount (a new language, a replacement video, a provider rebind), so a level chosen in
+ * another tab never changes a tab that plays. Mute stays the host's: unmuting a video that plays without a gesture can
+ * make the browser pause it. A host at volume 0 that is not muted gets the level. The host keeps it after theater.
+ */
+function mountVolume(video: PlaybackSurface): void {
+  if (sessionVolume === undefined) return;
+  // Applying keeps the level within this surface's ceiling, as the session's level.
+  applyVolumeAndBoost(video, sessionVolume);
+  video.logicalVolume = sessionVolume;
+  rememberAudibleVolume(video, sessionVolume);
+}
+
+/**
+ * The viewer's own level, from the slider or a step: it becomes the session's level and TME's volume, up to 100%,
+ * saved once the viewer stops changing it. Silence is not saved: a change that ends at 0 drops its save, so the level
+ * from before it stays.
+ */
+function setVolumeLevel(video: PlaybackSurface, level: number): void {
+  sessionVolume = level;
+  applyVolumeAndBoost(video, level);
+  rememberAudibleVolume(video, level);
+  // 0 leaves nothing to save; the wait still restarts, as for any change.
+  unsavedVolume = Math.min(1, level) || undefined;
+  volumeSave.schedule();
 }
 
 function applyVolumeAndBoost(video: PlaybackSurface, sliderValue: number): void {
@@ -546,6 +587,9 @@ function applyVolumeAndBoost(video: PlaybackSurface, sliderValue: number): void 
   }
   const ceiling = volumeCeiling(video, ui().volumeBoost);
   const value = Math.min(ceiling, Math.max(0, sliderValue));
+  // Once the session has a level, each level theater sets is the session's, for a later mount to keep. Only the
+  // viewer's own level starts one (`setVolumeLevel`): unmuting alone keeps each video at its host's level.
+  if (sessionVolume !== undefined) sessionVolume = value;
   const native = video.nativeMedia instanceof HTMLVideoElement ? video.nativeMedia : null;
   if (!video.capabilities.volumeBoost || value <= 1) {
     video.volume = Math.min(1, value);
@@ -773,7 +817,8 @@ function bindChromeActions(): void {
     hideHelpOverlay,
     showHelpOverlay,
     toggleHelpOverlay,
-    applyVolumeAndBoost,
+    mountVolume,
+    setVolumeLevel,
     adjustVolume,
     rememberAudibleVolume,
     restoreAudibleVolume,
@@ -1356,12 +1401,17 @@ function hydratePendingUpdate(value: unknown): void {
   uiStore.dispatch({ type: 'HYDRATE', value: { pendingUpdate: pending ? announcedGeneration(pending) : null } });
 }
 
-/** The extension menu row names a pending update; a storage change after the read wins over the snapshot. */
-async function readPendingUpdate(): Promise<void> {
+/**
+ * What this device keeps: the pending update the extension menu row names, and TME's volume. A storage change after
+ * the read wins over the snapshot.
+ */
+async function readLocalSettings(): Promise<void> {
   const revision = pendingUpdateRevision;
   try {
-    const data = await chrome.storage.local.get(PENDING_UPDATE_KEY);
+    const data = await chrome.storage.local.get([PENDING_UPDATE_KEY, THEATER_VOLUME_KEY]);
     if (revision === pendingUpdateRevision) hydratePendingUpdate(data[PENDING_UPDATE_KEY]);
+    // A level reported or sent meanwhile is newer than the read.
+    storedVolume ??= resolveTheaterVolume(data[THEATER_VOLUME_KEY]);
   } catch {
     // An invalidated extension context leaves the row as plain Extension settings.
   }
@@ -2575,6 +2625,8 @@ function enterTheaterMode(element: HTMLElement, sessionId?: string, nonce?: stri
   recordEntrySurface(element);
 
   session.rebind(element, sessionId, nonce);
+  // Each session starts at TME's volume: the viewer's latest choice in this page, or what storage holds.
+  sessionVolume = unsavedVolume ?? storedVolume;
   refs.childPlaylistNav = emptyPlaylistNav();
   uiStore.dispatch({ type: 'SET_THEATER_ACTIVE', value: true });
 
@@ -2814,14 +2866,18 @@ export function bootstrapPlayerRuntime(): void {
   }
 
   // The announcement never gates the policy/settings read; until it arrives the row reads Extension settings.
-  if (typeof chrome !== 'undefined' && chrome.storage?.local) void readPendingUpdate();
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) void readLocalSettings();
   checkBlacklistAndInit();
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (areaName === 'local' && changes[PENDING_UPDATE_KEY]) {
-        pendingUpdateRevision++;
-        hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
+      if (areaName === 'local') {
+        if (changes[PENDING_UPDATE_KEY]) {
+          pendingUpdateRevision++;
+          hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
+        }
+        // Kept for the next theater session: a level chosen in another tab does not change this tab's sound now.
+        if (changes[THEATER_VOLUME_KEY]) storedVolume = resolveTheaterVolume(changes[THEATER_VOLUME_KEY].newValue);
       }
       if (areaName !== 'sync') return;
       for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;

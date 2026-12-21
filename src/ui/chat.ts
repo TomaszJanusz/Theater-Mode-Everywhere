@@ -14,7 +14,7 @@ import {
   type ChatPreferences
 } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
-import { sendSettingUpdate } from '../core/setting-updates';
+import { deferSave, sendSettingUpdate } from '../core/setting-updates';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
 
 import { createChatSeparator } from './chat-separator';
@@ -28,18 +28,13 @@ let preferences: ChatPreferences = {};
 let unsaved: ChatPreferenceChanges = {};
 let controller: ChatController | null = null;
 const subscribers = new Set<() => void>();
-let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
 function notify(): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-/** Saves pending changes: now, or with `pagehide` as the page goes. */
-function flushPersist(leaving?: Event): void {
-  if (persistTimer === undefined) return;
-  clearTimeout(persistTimer);
-  persistTimer = undefined;
-  window.removeEventListener('pagehide', flushPersist);
+/** Saves pending changes: shortly after the last one, when the session stops, or with `pagehide` as the page goes. */
+const persist = deferSave(leaving => {
   const pending = unsaved;
   unsaved = {};
   // Only the changed fields: this page's other values may be older than storage.
@@ -48,16 +43,10 @@ function flushPersist(leaving?: Event): void {
     const shown = preferences[provider];
     if (!changes || !shown) continue;
     // A failed save is retried with the next change; native chat stays usable without extension storage.
-    sendSettingUpdate({ key: CHAT_PREFERENCES_KEY, provider, changes, shown }, !!leaving)
+    sendSettingUpdate({ key: CHAT_PREFERENCES_KEY, provider, changes, shown }, leaving)
       .catch(() => { unsaved[provider] = { ...changes, ...unsaved[provider] }; });
   }
-}
-
-function schedulePersist(): void {
-  if (persistTimer !== undefined) clearTimeout(persistTimer);
-  else window.addEventListener('pagehide', flushPersist);
-  persistTimer = setTimeout(flushPersist, 350);
-}
+}, 350);
 
 function storedTheme(provider: MediaProviderId): ChatTheme {
   return normalizeChatTheme(preferences[provider]?.theme);
@@ -96,14 +85,14 @@ export function startNativeChatSession(onLayoutChange: () => void): void {
     persistPreference: (provider, preference, changed) => {
       preferences[provider] = preference;
       unsaved[provider] = { ...unsaved[provider], [changed]: preference[changed] };
-      schedulePersist();
+      persist.schedule();
     }
   });
   notify();
 }
 
 export function stopNativeChatSession(): void {
-  flushPersist();
+  persist.flush();
   controller?.dispose();
   controller = null;
   notify();

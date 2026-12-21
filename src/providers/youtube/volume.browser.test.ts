@@ -135,16 +135,16 @@ for (const name of selectTestEngines(['Chromium', 'Firefox'] as const, name => n
     // Leaving theater keeps the level: it is YouTube's own now, shown by its own slider.
     await exitTheater(page);
     assert.deepEqual(await page.evaluate(() => (window as unknown as { yt: { level: number } }).yt.level), 40, 'exit keeps YouTube\'s level');
-    // YouTube's own slider moves it outside theater; entering again shows that level, not the one theater last set.
-    // Its `volumechange` is over before the controls mount, so only reading the level at mount can show it.
+    // YouTube's own slider moves it outside theater; theater has a volume of its own and starts again at the level
+    // last chosen in theater, which YouTube's player takes. Its `volumechange` is over before the controls mount.
     await page.evaluate(() => new Promise<void>(resolve => {
       document.querySelector('video')!.addEventListener('volumechange', () => resolve(), { once: true });
       (window as unknown as { youtubeSlider(level: number): void }).youtubeSlider(30);
     }));
     await enterTheater(page);
-    await expectLevels(page, { slider: '30%', element: 30, youtube: 30 }, 'theater starts from YouTube\'s current level');
+    await expectLevels(page, { slider: '40%', element: 40, youtube: 40 }, 'theater starts at its own level, as YouTube\'s');
     await press(page, 'ArrowDown');
-    await expectLevels(page, { slider: '25%', youtube: 25 }, 'and steps from it');
+    await expectLevels(page, { slider: '35%', youtube: 35 }, 'and steps from it');
     assert.deepEqual(errors, []);
   });
 
