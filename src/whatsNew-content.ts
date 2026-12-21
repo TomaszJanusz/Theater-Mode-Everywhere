@@ -66,11 +66,29 @@ const RELEASE_2_1: AnnouncementContent = {
   ]
 };
 
+const RELEASE_2_2: AnnouncementContent = {
+  generation: '2.2',
+  heading: 'Here is Theater Mode Everywhere 2.2!',
+  paragraph: ["I'm happy to share 2.2. Echoey recordings are easier to listen to, the channel behind a video now sits beside its title, and YouTube playlists, video quality and a sleep timer are in ", { strong: 'the theater player' }, '.'],
+  items: [
+    ['Videos recorded in echoing rooms are easier to listen to with ', { strong: 'Echo reduction' }, " in the player's Audio settings (Off, Light or Strong). It works only in the range of the human voice, and only on the tail that lingers after someone stops speaking, so deep bass and most music are left as they were. If audio effects ever leave the sound noticeably behind the picture on your speakers or headphones, a note under the audio settings says by how much and how to fix it."],
+    ['With Rich Theater Experience, ', { strong: "the creator's name and avatar sit next to the title" }, " in an arrow tinted with the color of their avatar, on YouTube, Twitch, bilibili.com, SOOP, Vimeo and Patreon. Click it to open their page in a new tab while your video keeps playing, hover a collaboration to see each creator in their own color, or open a creator from YouTube's end-of-video recommendations. Prefer just the title? Turn off Channel beside the title in Settings → Appearance, or Show the channel for one service."],
+    ['Keep tabs from talking over each other with ', { strong: 'Pause other tabs' }, " in Settings → Features (off by default). When the tab you're using starts playing sound, videos and music in your other tabs and windows pause automatically, even outside theater mode. Calls and muted videos are left alone, a short notification sound doesn't pause anything, and nothing resumes until you press play."],
+    ['No need to leave theater mode to change ', { strong: 'Video quality' }, " on YouTube and Twitch anymore. With Rich Theater Experience on, the player's settings menu lists the resolutions the service offers alongside Auto, for both live streams and past broadcasts, and YouTube remembers your pick for the next video too."],
+    ['Watching a YouTube playlist, mix or queue? A ', { strong: 'Playlist' }, ' button beside Previous and Next (or ', { kbd: 'Shift' }, '+', { kbd: 'Q' }, ") opens the list above the controls bar when Rich Theater Experience is on, so you can see what's next and jump to another video."],
+    ['For late-night watching, set a ', { strong: 'Sleep timer' }, " in the player's settings menu (from 15 minutes up to 4 hours) or press ", { kbd: 'Shift' }, '+', { kbd: 'S' }, ' to step through durations, and playback pauses across your theater tabs when time is up. While it runs, a small moon beside the settings button counts down the minutes left.'],
+    [{ strong: 'Twitch live channels' }, " now work with AutoTheater, opening theater mode once a stream plays while waiting behind Twitch's content warning if there is one. On streams where Twitch offers live rewind, you can also rewind with the timeline or seek keys and click LIVE to jump back to the live edge."],
+    [{ strong: 'Reddit' }, " joins Rich Theater Experience, so video posts show their own title instead of the page name and list their captions in the subtitles menu (turning them on automatically if Reddit's captions were on). Moving to another video post updates both, and pressing ", { kbd: 'Space' }, ' to play or pause now works there too.'],
+    ['Looking for a specific key? A new ', { strong: 'search box in Settings → Keyboard shortcuts' }, ' lets you filter by action name or key combination, and pressing ', { kbd: 'Esc' }, ' brings the full list back.'],
+    ["And plenty of smaller fixes along the way: the volume you set on YouTube stays when the next video starts, a setting you change in one tab won't be overwritten by another open tab, YouTube chapters show up when you open a video from Home or search, and titles on Twitch and bilibili.com keep up when the stream or video changes."]
+  ]
+};
+
 /**
  * Every release's highlights, newest first. Release copy is deliberately English-only, independent of the
  * interface language. Add a release's entry at the top when it has highlights to announce.
  */
-export const WHATS_NEW_RELEASES: readonly AnnouncementContent[] = [RELEASE_2_1, RELEASE_2_0];
+export const WHATS_NEW_RELEASES: readonly AnnouncementContent[] = [RELEASE_2_2, RELEASE_2_1, RELEASE_2_0];
 
 /** Everything released after `since` (the generation last announced), or the latest release when nothing is newer. */
 export function releasesSince(since?: Generation, releases = WHATS_NEW_RELEASES): readonly AnnouncementContent[] {
