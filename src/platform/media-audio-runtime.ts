@@ -165,7 +165,8 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
         load: loadEcho,
         onUnavailable: () => {
           video.dataset.theaterEchoUnavailable = 'true';
-          video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+          // dispatchAudioSettings would cost this bundle a function for one call.
+          video.dispatchEvent(new Event(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
         }
       });
       // Ended, or emptied for the next media: nothing is left for the effects to hold on to.

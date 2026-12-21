@@ -23,6 +23,8 @@ describe('the delay a routed element adds', () => {
     assert.equal(routedAudioDelay(media('0 48000', ALL)), null, 'zero: Firefox before it runs, or a context that hides it');
     assert.equal(routedAudioDelay(media('0.2 0', ALL)), null, 'no sample rate');
     assert.equal(routedAudioDelay(media('-0.1 48000', ALL)), null);
+    assert.equal(routedAudioDelay(media('Infinity 48000', ALL)), null);
+    assert.equal(routedAudioDelay(media('12 48000', ALL)), null, 'no audio device is that slow');
     assert.equal(routedAudioDelay(media('0.2', ALL)), null);
     assert.equal(routedAudioDelay(media('', ALL)), null);
   });

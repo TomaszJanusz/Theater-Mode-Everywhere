@@ -48,14 +48,15 @@ be removed, only kept small and told to the viewer:
 - **The viewer is told when it is noticeable.** While an element is routed, the MAIN
   world writes what its context reports to `data-theater-audio-output`:
   `baseLatency + outputLatency` in seconds, a space and the sample rate. It does so on
-  every settings event, gesture and playback change, and the settings menu sends a
-  settings event when it opens. The controls add the chain's budget to it
-  ([`audio-latency.ts`](../src/audio-latency.ts)) and, from `AUDIO_DELAY_NOTICE_MS`,
-  show a note under the audio rows with the delay and how to remove it. Chromium 153
-  reports an `outputLatency` of 0 until it has measured the device: 0.8 to 1.7 s after
-  a context starts and 10 to 80 ms after it resumes, on a PulseAudio null sink. Firefox
-  155 keeps the last value through a suspend. A report of 0 leaves only the base
-  latency and the chain, which stay below the threshold, so it shows nothing.
+  every settings event, gesture and playback change. The settings menu sends a settings
+  event when it opens, and once more 2 s after a change. The controls add the chain's
+  budget to it ([`audio-latency.ts`](../src/audio-latency.ts)) and, from
+  `AUDIO_DELAY_NOTICE_MS`, show a note under the audio rows with the delay and how to
+  remove it. Chromium 153 reports an `outputLatency` of 0 until it has measured the
+  device: 0.8 to 1.7 s after a context starts and 10 to 80 ms after it resumes, on a
+  PulseAudio null sink. Firefox 155 keeps the last value through a suspend. A report of
+  0 leaves only the base latency and the chain, which stay below the threshold, so it
+  shows nothing.
 - **The chain has a latency budget.** `chainLatencyFrames`
   ([`audio-latency.ts`](../src/audio-latency.ts)) is what
   each combination of settings adds: 896 frames for echo reduction, 6 ms for each

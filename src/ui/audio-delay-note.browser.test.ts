@@ -79,28 +79,33 @@ describe('the audio delay note', () => {
       await page.waitForFunction(() => document.querySelector('video')!.dataset.theaterAudioOutput !== undefined);
       assert.deepEqual(await audioMenu(page), { note: null, rows: 5 });
 
-      // A slow output, reported while the menu is closed: opening it asks the MAIN world again.
-      await page.evaluate(() => { (window as unknown as { reportedOutput: string }).reportedOutput = '0.13 48000'; });
+      // Chromium finishes measuring the output without telling anyone: the change made with the menu open asks again.
+      const report = (output: string) => page.evaluate(next => { (window as unknown as { reportedOutput: string }).reportedOutput = next; }, output);
+      await report('0.13 48000');
+      await waitForNote(page, note(140));
+
+      // A slower output, reported while the menu is closed: opening it asks the MAIN world again.
       await page.keyboard.press('Escape');
       await page.locator('.theater-settings-menu.visible').waitFor({ state: 'detached' });
+      await report('0.15 48000');
       const before = await page.evaluate(() => (window as unknown as { settingsEvents: number }).settingsEvents);
       await page.locator('.player-settings-btn').click();
-      await waitForNote(page, note(140));
+      await waitForNote(page, note(160));
       assert.ok(await page.evaluate(() => (window as unknown as { settingsEvents: number }).settingsEvents) > before);
-      // 130 ms of output and 12 ms of voice processing; the rows stay, and the note reads as a sentence.
-      assert.deepEqual(await audioMenu(page), { note: note(140), rows: 5 });
+      // 150 ms of output and 12 ms of voice processing; the rows stay, and the note reads as a sentence.
+      assert.deepEqual(await audioMenu(page), { note: note(160), rows: 5 });
       const style = await page.locator('.theater-settings-note').evaluate(element => {
-        const { textAlign, textTransform } = getComputedStyle(element);
-        return { textAlign, textTransform };
+        const { letterSpacing, textAlign, textTransform } = getComputedStyle(element);
+        return { letterSpacing, textAlign, textTransform };
       });
-      assert.deepEqual(style, { textAlign: 'start', textTransform: 'none' });
+      assert.deepEqual(style, { letterSpacing: 'normal', textAlign: 'start', textTransform: 'none' });
 
       // Turning the effect off leaves the element routed and the delay in place.
       await voice(-1);
-      await waitForNote(page, note(130));
+      await waitForNote(page, note(150));
 
       // A fast output shows nothing.
-      await page.evaluate(() => { (window as unknown as { reportedOutput: string }).reportedOutput = '0.03 48000'; });
+      await report('0.03 48000');
       await voice(1);
       await waitForNote(page, null);
       assert.deepEqual(errors, []);

@@ -1472,17 +1472,15 @@ button.theater-time-end:focus-visible,
   color: var(--appearance-muted, #94a3b8) !important;
   font-size: 10.5px !important;
   line-height: 1.45 !important;
-  letter-spacing: 0.04em;
-  text-align: center;
-  text-transform: uppercase;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
-/* A hint after the rows reads as a sentence, starting where the rows start. */
-.theater-settings-note[data-kind="hint"] {
-  text-align: start;
-  text-transform: none;
+/* A note in place of the rows is a status line; a hint after them reads as a sentence, starting where they start. */
+.theater-settings-note[data-kind="block"] {
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
 }
 
 .theater-settings-note[hidden],

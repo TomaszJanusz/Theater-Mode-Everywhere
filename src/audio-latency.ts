@@ -29,11 +29,11 @@ export function chainLatencyFrames(settings: AudioSettings, sampleRate: number, 
 /**
  * From this much delay on, the audio settings tell the viewer. Most viewers do not notice sound that lags the
  * picture by up to about 80 ms (Steinmetz 1996), and ITU-R BT.1359-1 puts the detectability of lag at about
- * 125 ms. Every effect at once on an ordinary output stays below it: TME-293 measured 34 to 38 ms with the
- * effects off and 71 to 77 ms with all four, on an output reporting about 30 ms. An output that reports
- * 100 ms or more is above it with no effect at all.
+ * 125 ms. A note that is wrong costs more than one that is missed, so every effect at once on an ordinary output
+ * stays well below it: TME-293 measured 71 to 77 ms there, and a jump in Chromium's report once made that 98 ms.
+ * The slow outputs TME-293 measured (112 to 128 ms reported) are above it with no effect at all.
  */
-export const AUDIO_DELAY_NOTICE_MS = 100;
+export const AUDIO_DELAY_NOTICE_MS = 110;
 
 /**
  * How late the sound of a media element that plays through Web Audio reaches the viewer, in ms, or null
@@ -48,7 +48,8 @@ export function routedAudioDelay(media: Pick<HTMLElement, 'dataset'>): number | 
   const { dataset } = media;
   if (dataset.theaterBoostReady !== 'true') return null;
   const [latency, sampleRate] = (dataset.theaterAudioOutput ?? '').split(' ').map(Number);
-  if (!(Number.isFinite(latency) && latency > 0 && sampleRate > 0)) return null;
+  // Also false for NaN; a report of 10 s or more is not an audio device.
+  if (!(latency > 0 && latency < 10 && sampleRate > 0)) return null;
   const settings = readAudioDataset(dataset);
   // An echo stage that could not load stays dry; the limiter still guards the setting.
   const dryEcho = settings.echo !== 'off' && echoUnavailable(media) ? ECHO_FRAMES : 0;

@@ -51,7 +51,7 @@ export const AUDIO_SETTINGS_EVENT = 'theater-everywhere-audio';
 
 /** Announces the element's audio settings to the MAIN world and the controls, across shadow roots. */
 export function dispatchAudioSettings(media: HTMLElement): void {
-  media.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+  media.dispatchEvent(new Event(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
 }
 
 /** Set by the MAIN world when this page cannot run echo reduction (see `echoStage`). */
