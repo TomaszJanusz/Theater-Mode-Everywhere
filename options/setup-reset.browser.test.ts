@@ -27,7 +27,8 @@ const USED = {
   shortcuts: { ...INSTALL_SHORTCUTS, toggle: 'G' }, blacklist: ['example.com'], autoEnterTheater: true,
   netflixIntegrationEnabled: false, accentColor: 'green', volumeBoostEnabled: true, captionPreferenceMap: { youtube: 'pl' }
 };
-const COMPLETED = { firstRunSetup: { status: 'completed', version: '2.0.8' }, pendingUpdate: { version: '2.1.0', since: '2.0' } };
+/** This device's state: the setup it went through, an update to announce and the volume last chosen in theater mode. */
+const COMPLETED = { firstRunSetup: { status: 'completed', version: '2.0.8' }, pendingUpdate: { version: '2.1.0', since: '2.0' }, theaterVolume: 0.4 };
 
 async function open(page: Page, sync: Record<string, unknown> = USED, local: Record<string, unknown> = COMPLETED): Promise<void> {
   const initialize = ({ catalogs, sync, local }: { catalogs: Record<string, unknown>; sync: Record<string, unknown>; local: Record<string, unknown> }) => {
@@ -156,7 +157,7 @@ for (const [name, engine] of selectTestEngines(Object.entries({ chromium, firefo
     assert.deepEqual(data.local, COMPLETED);
   });
 
-  it('resets everything but excluded websites and shortcuts, forgets the setup on this device, and opens it at its defaults', async t => {
+  it('resets everything but excluded websites and shortcuts, forgets this device\'s setup and theater volume, and opens the setup at its defaults', async t => {
     const page = await newPage(t);
     await open(page);
     await page.getByRole('button', { name: 'Reset to defaults' }).click();
@@ -166,8 +167,8 @@ for (const [name, engine] of selectTestEngines(Object.entries({ chromium, firefo
     assert.deepEqual(saved, [
       ['sync', 'remove', ['netflixIntegrationEnabled', 'accentColor', 'volumeBoostEnabled', 'captionPreferenceMap']],
       ['sync', 'set', { autoEnterTheater: false }],
-      ['local', 'remove', ['firstRunSetup']]
-    ], 'one remove and one set in sync');
+      ['local', 'remove', ['firstRunSetup', 'theaterVolume']]
+    ], 'one remove and one set in sync, then this device\'s setup state and theater volume');
     assert.deepEqual(data.sync, { shortcuts: USED.shortcuts, blacklist: USED.blacklist, ...FRESH_INSTALL_SETTINGS });
     assert.deepEqual(data.local, { pendingUpdate: COMPLETED.pendingUpdate }, 'other device state stays');
     // The setup shows a fresh install's preselection, with the kept theater key.
@@ -199,6 +200,7 @@ for (const [name, engine] of selectTestEngines(Object.entries({ chromium, firefo
     const { data, writes: saved } = await harness(page);
     assert.deepEqual(saved.filter(([area]) => area === 'sync').map(([, kind]) => kind), ['remove', 'set']);
     assert.deepEqual(data.sync, { shortcuts: { ...INSTALL_SHORTCUTS }, blacklist: [], ...FRESH_INSTALL_SETTINGS });
+    assert.deepEqual(data.local, { pendingUpdate: COMPLETED.pendingUpdate }, 'theater starts at each site\'s own level again');
     await toStep(page, 'Starting theater mode');
     assert.equal(await page.getByRole('radio', { name: 'Only when I press T' }).isChecked(), true);
     // Finish writes against the reset settings: only the launcher offer, then this device's state.

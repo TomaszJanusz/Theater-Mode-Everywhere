@@ -104,10 +104,15 @@ async function stored(page: Page, level: number): Promise<void> {
   await page.evaluate(() => Promise.all((window as unknown as { volumeSaves: VolumeSaves }).volumeSaves.map(save => save.done)));
 }
 
-async function openTab(context: BrowserContext, url: string, clock = false): Promise<Page> {
+/**
+ * A tab whose clock stands still: a change waits for its save until the test runs the clock on (`stopChanging`), and
+ * the theater key's 200 ms lockout after a toggle ends only when the test lets that time pass.
+ */
+async function openTab(context: BrowserContext, url: string): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
-  if (clock) await page.clock.install();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
   await page.goto(url, { waitUntil: 'load' });
   // Records each theater volume the page sends, with the send's promise: see `stored`.
   await page.evaluate(() => {
@@ -128,6 +133,15 @@ async function openTab(context: BrowserContext, url: string, clock = false): Pro
   // The runtime takes the theater key once it has read the settings; it publishes its entry keys as it does.
   await page.waitForFunction(name => document.documentElement.hasAttribute(name), ENTRY_SHORTCUT_ATTRIBUTE);
   return page;
+}
+
+/** The viewer stops changing the level: the page saves it once a second passes. */
+const stopChanging = (page: Page) => page.clock.runFor(1_000);
+
+/** Enters theater again past the theater key's 200 ms lockout, well within the save's 1 s wait. */
+async function reenter(page: Page): Promise<void> {
+  await page.clock.runFor(300);
+  await enterTheater(page);
 }
 
 async function enterTheater(page: Page): Promise<void> {
@@ -205,6 +219,7 @@ describe('one theater volume for every tab and service', () => {
       await expectLevels(plain, plainLevels('100%'), 'until a level is chosen, theater keeps the page\'s');
       await press(plain, 'ArrowDown', 4);
       await expectLevels(plain, plainLevels('80%'), 'the plain video steps down');
+      await stopChanging(plain);
       await stored(plain, 0.8);
       assert.deepEqual(volumes, [0.8], 'four steps cost one write');
 
@@ -218,6 +233,7 @@ describe('one theater volume for every tab and service', () => {
 
       await press(youtube, 'ArrowDown', 6);
       await expectLevels(youtube, { slider: '50%', element: 50, youtube: 50 }, 'YouTube steps down');
+      await stopChanging(youtube);
       await stored(youtube, 0.5);
       assert.deepEqual(volumes, [0.8, 0.5]);
 
@@ -225,15 +241,24 @@ describe('one theater volume for every tab and service', () => {
       await expectLevels(plain, plainLevels('80%'), 'a level chosen elsewhere does not change this tab\'s sound');
       await plain.bringToFront();
       await exitTheater(plain);
-      await enterTheater(plain);
+      await reenter(plain);
       await expectLevels(plain, plainLevels('50%'), 'the plain video\'s next session starts at YouTube\'s level');
+
+      // A level chosen just before leaving starts the next session even before it is saved.
+      await press(plain, 'ArrowDown', 2);
+      await exitTheater(plain);
+      await reenter(plain);
+      await expectLevels(plain, plainLevels('40%'), 'the next session starts at the level not saved yet');
+      assert.deepEqual(volumes, [0.8, 0.5], 'still waiting for the viewer to stop');
+      await stopChanging(plain);
+      await stored(plain, 0.4);
 
       // A new tab, or the same page reloaded: YouTube offers its stored 60 again, theater starts at TME's level.
       await youtube.close();
       const reloaded = await openTab(context, YOUTUBE_URL);
       await enterTheater(reloaded);
-      await expectLevels(reloaded, { slider: '50%', element: 50, youtube: 50 }, 'a new YouTube tab starts at the level last chosen');
-      assert.deepEqual(volumes, [0.8, 0.5], 'entering and leaving theater never writes');
+      await expectLevels(reloaded, { slider: '40%', element: 40, youtube: 40 }, 'a new YouTube tab starts at the level last chosen');
+      assert.deepEqual(volumes, [0.8, 0.5, 0.4], 'entering and leaving theater never writes');
       assert.deepEqual(errors, []);
     });
 
@@ -250,6 +275,7 @@ describe('one theater volume for every tab and service', () => {
       await enterTheater(newer);
       await expectLevels(newer, { slider: '80%', element: 80, youtube: 80 }, 'YouTube starts at the stored level');
       await press(newer, 'ArrowDown', 6);
+      await stopChanging(newer);
       await stored(newer, 0.5);
       // The older tab still holds 0.8: it never sends that back, only a level the viewer chooses there.
       await enterTheater(older);
@@ -286,13 +312,8 @@ describe('one theater volume for every tab and service', () => {
       const local: Saved = { theaterVolume: 0.8 };
       const volumes = await sharedStorage(context, local);
       await serveFixtures(context);
-      const page = await openTab(context, PLAIN_URL, true);
+      const page = await openTab(context, PLAIN_URL);
       const level = (value: number) => ({ key: 'theaterVolume', level: value });
-      // The theater key ignores presses for 200 ms after each toggle, and this test re-enters faster than that.
-      const reenter = async () => {
-        await page.clock.runFor(300);
-        await enterTheater(page);
-      };
 
       await enterTheater(page);
       await expectLevels(page, plainLevels('80%'), 'theater starts at the stored level');
@@ -313,12 +334,12 @@ describe('one theater volume for every tab and service', () => {
       // Mute stays the host's: theater sets its level on a muted video and leaves it muted.
       await exitTheater(page);
       await page.evaluate(() => Object.assign(document.querySelector('video')!, { volume: 1, muted: true }));
-      await reenter();
+      await reenter(page);
       assert.deepEqual(await audio(page), { volume: 40, muted: true }, 'a muted host stays muted');
       // A host at volume 0 that is not muted gets the level.
       await exitTheater(page);
       await page.evaluate(() => Object.assign(document.querySelector('video')!, { volume: 0, muted: false }));
-      await reenter();
+      await reenter(page);
       assert.deepEqual(await audio(page), { volume: 40, muted: false }, 'a host at 0 starts at the level');
     });
 
@@ -334,6 +355,7 @@ describe('one theater volume for every tab and service', () => {
       await expectLevels(page, plainLevels('80%'), 'theater starts at the stored level');
       await press(page, 'ArrowUp', 6);
       await expectLevels(page, plainLevels('140%', 100), 'the keys step into boost');
+      await stopChanging(page);
       await stored(page, 1);
       assert.deepEqual(volumes, [1], 'a boosted level is saved as 100%');
 
@@ -343,6 +365,7 @@ describe('one theater volume for every tab and service', () => {
       await expectLevels(other, plainLevels('100%'), 'the other tab starts at 100%, without boost');
       // It chooses 50%: this tab, which has had the change, plays on at its own level, also on the video it switches to.
       await press(other, 'ArrowDown', 10);
+      await stopChanging(other);
       await stored(other, 0.5);
       await page.bringToFront();
       await page.keyboard.press('Shift+T');
@@ -355,6 +378,30 @@ describe('one theater volume for every tab and service', () => {
       await enterTheater(page);
       await expectLevels(page, plainLevels('50%'), 'the next entry takes the stored level');
       assert.deepEqual(volumes, [1, 0.5]);
+    });
+
+    it(`keeps each video at its own level until the viewer chooses one in theater, also after muting and unmuting, in ${engine}`, { timeout: 60_000 }, async t => {
+      const context = await newContext(engine, t);
+      const volumes = await sharedStorage(context, {});
+      await serveFixtures(context);
+      const page = await openTab(context, TWO_URL);
+
+      await enterTheater(page);
+      await expectLevels(page, plainLevels('100%'), 'nothing chosen yet: the page\'s own level');
+      await page.keyboard.press('m');
+      await page.keyboard.press('m');
+      await page.keyboard.press('Shift+T');
+      await page.waitForFunction(() => document.getElementById('second')!.hasAttribute('data-theater-everywhere'));
+      await expectLevels(page, plainLevels('30%'), 'the next video keeps its own 30%, not the unmuted 100%');
+      await stopChanging(page);
+      assert.deepEqual(volumes, [], 'muting is not a level');
+      // The viewer's first level starts the session's: the video switched back to plays at it.
+      await press(page, 'ArrowDown', 2);
+      await page.keyboard.press('Shift+T');
+      await page.waitForFunction(() => document.getElementById('first')!.hasAttribute('data-theater-everywhere'));
+      await expectLevels(page, plainLevels('20%'), 'the first video plays at the level chosen on the second');
+      await stopChanging(page);
+      assert.deepEqual(volumes, [0.2]);
     });
   }
 });

@@ -302,7 +302,7 @@ export function createControls(
       barWasVisible = state.toolbarVisible;
     }));
 
-    ctx.actions.applyTheaterVolume(video);
+    ctx.actions.mountVolume(video);
     const volumeControl = createVolumeControl({
       video,
       scope: controlsScope,

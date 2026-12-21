@@ -10,7 +10,7 @@ import {
 import { CAPTION_STYLE_STORAGE_KEY, DEFAULT_CAPTION_STYLE, resolveCaptionStyle, type CaptionStyle } from '../media-features/caption-style';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
 import { createSessionId } from '../protocol/frame-messages';
-import { resolveTheaterVolume, THEATER_VOLUME_KEY } from '../ui/volume-level';
+import { resolveTheaterVolume, THEATER_VOLUME_KEY } from '../ui/theater-volume-settings';
 
 /**
  * Settings that hold a record of fields or a map per service are saved by the background alone. A page's copy of

@@ -14,6 +14,7 @@ import { formatRate, holdPlaybackRate, stepPlaybackRate } from './speed-control'
 
 import { isMotionReduced } from '../appearance-runtime';
 import { SPONSORBLOCK_STORAGE_KEY, resolveSponsorBlockMarkers } from './sponsorblock-settings';
+import { resolveTheaterVolume, THEATER_VOLUME_KEY } from './theater-volume-settings';
 import { announcedGeneration, PENDING_UPDATE_KEY, resolvePendingUpdate } from '../update-notice';
 import { LANGUAGE_STORAGE_KEY } from '../language';
 import { languageRuntime } from '../i18n-runtime';
@@ -33,7 +34,7 @@ import {
 import { createAutoTheaterRuntime, type AutoTheaterRuntime } from './auto-theater-runtime';
 import { togglePictureInPicture } from './picture-in-picture';
 import { VOLUME_BOOST_STORAGE_KEY, resolveVolumeBoostEnabled } from './volume-boost-settings';
-import { nextVolumeLevel, resolveTheaterVolume, THEATER_VOLUME_KEY } from './volume-level';
+import { nextVolumeLevel } from './volume-level';
 import { probeMediaCors } from '../platform/media-cors-probe';
 import { reloadForWebAudio } from '../platform/web-audio-reload';
 import {
@@ -535,7 +536,6 @@ function adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void {
   video.logicalVolume = nextVolumeLevel(current, direction, volumeCeiling(video, ui().volumeBoost));
   if (direction === 'up' && video.muted) video.muted = false;
   setVolumeLevel(video, video.logicalVolume);
-  rememberAudibleVolume(video, video.logicalVolume);
   triggerVolumeIndicator(video.logicalVolume, video.muted, direction);
   refs.onVolumeAdjustedCallback?.();
 }
@@ -544,7 +544,7 @@ function adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void {
 let storedVolume: number | undefined;
 /** A level the viewer chose in this page and it has not sent yet, newer than `storedVolume`; none after a change to 0. */
 let unsavedVolume: number | undefined;
-/** The theater session's level: TME's volume at entry, then whatever theater sets. */
+/** The theater session's level: TME's volume at entry, or the viewer's first level in the session; none before. */
 let sessionVolume: number | undefined;
 const volumeSave = deferSave(leaving => {
   if (!unsavedVolume) return;
@@ -559,7 +559,7 @@ const volumeSave = deferSave(leaving => {
  * another tab never changes a tab that plays. Mute stays the host's: unmuting a video that plays without a gesture can
  * make the browser pause it. A host at volume 0 that is not muted gets the level. The host keeps it after theater.
  */
-function applyTheaterVolume(video: PlaybackSurface): void {
+function mountVolume(video: PlaybackSurface): void {
   if (sessionVolume === undefined) return;
   // Applying keeps the level within this surface's ceiling, as the session's level.
   applyVolumeAndBoost(video, sessionVolume);
@@ -568,11 +568,14 @@ function applyTheaterVolume(video: PlaybackSurface): void {
 }
 
 /**
- * The viewer's own level, from the slider or a step: it becomes TME's volume, up to 100%, saved once the viewer stops
- * changing it. Silence is not saved: a change that ends at 0 drops its save, so the level from before it stays.
+ * The viewer's own level, from the slider or a step: it becomes the session's level and TME's volume, up to 100%,
+ * saved once the viewer stops changing it. Silence is not saved: a change that ends at 0 drops its save, so the level
+ * from before it stays.
  */
 function setVolumeLevel(video: PlaybackSurface, level: number): void {
+  sessionVolume = level;
   applyVolumeAndBoost(video, level);
+  rememberAudibleVolume(video, level);
   // 0 leaves nothing to save; the wait still restarts, as for any change.
   unsavedVolume = Math.min(1, level) || undefined;
   volumeSave.schedule();
@@ -583,8 +586,10 @@ function applyVolumeAndBoost(video: PlaybackSurface, sliderValue: number): void 
     video.element.setAttribute(THEATER_VIDEO_ATTR, '');
   }
   const ceiling = volumeCeiling(video, ui().volumeBoost);
-  // Every level theater sets is the session's: a later mount in the session keeps it.
-  const value = sessionVolume = Math.min(ceiling, Math.max(0, sliderValue));
+  const value = Math.min(ceiling, Math.max(0, sliderValue));
+  // Once the session has a level, each level theater sets is the session's, for a later mount to keep. Only the
+  // viewer's own level starts one (`setVolumeLevel`): unmuting alone keeps each video at its host's level.
+  if (sessionVolume !== undefined) sessionVolume = value;
   const native = video.nativeMedia instanceof HTMLVideoElement ? video.nativeMedia : null;
   if (!video.capabilities.volumeBoost || value <= 1) {
     video.volume = Math.min(1, value);
@@ -812,7 +817,7 @@ function bindChromeActions(): void {
     hideHelpOverlay,
     showHelpOverlay,
     toggleHelpOverlay,
-    applyTheaterVolume,
+    mountVolume,
     setVolumeLevel,
     adjustVolume,
     rememberAudibleVolume,
