@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "Настройки звука недоступны для этого видео"
   },
+  "audioDelayNotice": {
+    "message": "На этом аудиоустройстве звук отстаёт от изображения примерно на $DELAY$ мс. Чтобы исправить это, отключите звуковые эффекты и усиление звука, а затем перезагрузите страницу.",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "Усиление голоса: $1",
     "placeholders": {

@@ -1,5 +1,6 @@
+import { noticeableAudioDelay } from '../audio-latency';
 import type { AudioSettingName, AudioSettings } from '../audio-settings';
-import { AUDIO_BLOCK_KEYS, AUDIO_SETTINGS_EVENT, AUDIO_LABEL_KEYS, AUDIO_SETTING_NAMES, audioLevelLabelKey, audioLevels, bassRowSweeps, echoUnavailable, isAudioSettingActive } from '../audio-settings';
+import { AUDIO_BLOCK_KEYS, AUDIO_SETTINGS_EVENT, AUDIO_LABEL_KEYS, AUDIO_SETTING_NAMES, audioLevelLabelKey, audioLevels, bassRowSweeps, dispatchAudioSettings, echoUnavailable, isAudioSettingActive } from '../audio-settings';
 import { DisposableScope } from '../core/disposable-scope';
 import type { PlayerCommand } from '../core/player-session';
 import type { PlaylistPanelControl } from '../core/playlist-panel';
@@ -44,7 +45,7 @@ import {
   AUDIO_SETTING_ICONS, createLoadingPlate, ensureLoadingRing, filledIcon, PICTURE_LAYOUT_ICON, PLAYLIST_STEP_ICONS, strokeIcon, SWITCH_VIDEO_SHAPE, VIDEO_FIT_SHAPES,
   VOLUME_BOOST_ICONS
 } from './hud';
-import { bindMenuPopover, playerChromeExpanded } from './menu-popover';
+import { bindMenuPopover, MENU_OPEN_EVENT, playerChromeExpanded } from './menu-popover';
 import { beginPicturePress, clearPictureDismiss } from './picture-dismiss';
 import { togglePictureInPicture } from './picture-in-picture';
 import { observePicture, viewportPictureInsets } from './picture-insets';
@@ -818,8 +819,13 @@ export function createControls(
       const updateAudioRows = () => {
         const block = ctx.actions.audioBlock(native);
         const shortcuts = ui().shortcuts;
-        settings.setAudioNote(block && t(AUDIO_BLOCK_KEYS[block]));
-        if (block) return;
+        if (block) {
+          settings.setAudioNote(t(AUDIO_BLOCK_KEYS[block]), 'block');
+          return;
+        }
+        // A routed element stays late after the effects are off, until a reload (docs/audio-routing.md).
+        const delay = noticeableAudioDelay(native);
+        settings.setAudioNote(delay === null ? null : t('audioDelayNotice', String(delay)), 'hint');
         if (boost) {
           boost.button.dataset.active = String(ui().volumeBoost);
           boost.row.updateStepper(shortcuts.toggleVolumeBoost, {
@@ -854,7 +860,23 @@ export function createControls(
       // DRM and a refused CORS reload only become visible once the media loads.
       controlsScope.listen(native, 'encrypted', updateAudioRows);
       controlsScope.listen(native, 'loadedmetadata', updateAudioRows);
-      controlsScope.listen(native, AUDIO_SETTINGS_EVENT, updateAudioRows);
+      // A routed element's MAIN world answers with what its output reports now; the rows update on that same event.
+      // Chromium reports no output latency until it has measured the device, up to 2 s after an effect first routes
+      // the element, so a change asks once more after that. The asks themselves schedule nothing.
+      let asking = false;
+      let pending = false;
+      const ask = () => {
+        asking = true;
+        dispatchAudioSettings(native);
+        asking = false;
+      };
+      controlsScope.listen(native, AUDIO_SETTINGS_EVENT, () => {
+        updateAudioRows();
+        if (asking || pending) return;
+        pending = true;
+        controlsScope.timeout(() => { pending = false; ask(); }, 2000);
+      });
+      controlsScope.listen(settings.panel, MENU_OPEN_EVENT, ask);
     }
     ctx.actions.syncAudioSettings();
 

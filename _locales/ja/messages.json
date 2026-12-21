@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "この動画ではオーディオ設定を使用できません"
   },
+  "audioDelayNotice": {
+    "message": "このオーディオデバイスでは、音声が映像より約 $DELAY$ ミリ秒遅れています。解消するには、オーディオエフェクトと音量ブーストをオフにしてから、ページを再読み込みしてください。",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "音声強調: $1",
     "placeholders": {

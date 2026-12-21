@@ -71,7 +71,8 @@ export function createPlayerSettings(
   const audioBody = document.createElement('div');
   audioBody.className = 'theater-settings-section-body';
   audioBody.dataset.settingsGroup = 'processing';
-  // Replaces the audio rows when the video's audio cannot be processed, so the reason is stated once.
+  // Replaces the audio rows when the video's audio cannot be processed, so the reason is stated once,
+  // or follows them with a hint about what the effects cost (`setAudioNote`).
   const audioNote = document.createElement('p');
   audioNote.className = 'theater-settings-note';
   audioNote.hidden = true;
@@ -252,13 +253,18 @@ export function createPlayerSettings(
   }
 
   let lastAudioNote: string | null | undefined;
-  /** Show why audio rows are unavailable, or restore them when `reason` is null. */
-  function setAudioNote(reason: string | null) {
-    if (reason === lastAudioNote) return;
-    lastAudioNote = reason;
-    audioBody.hidden = reason !== null;
-    audioNote.hidden = reason === null;
-    audioNote.textContent = reason;
+  /**
+   * The audio section's note: a `block` replaces the rows with the reason they cannot apply, a `hint` follows
+   * them. Null removes it and restores the rows.
+   */
+  function setAudioNote(text: string | null, kind: 'block' | 'hint') {
+    const note = text && kind + text;
+    if (note === lastAudioNote) return;
+    lastAudioNote = note;
+    audioBody.hidden = text !== null && kind === 'block';
+    audioNote.hidden = text === null;
+    audioNote.dataset.kind = kind;
+    audioNote.textContent = text;
   }
   /** Shows or hides a row; the audio section follows its rows. */
   function setRowHidden(row: HTMLElement, hidden: boolean) {

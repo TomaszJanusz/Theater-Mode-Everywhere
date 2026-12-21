@@ -151,10 +151,8 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
     let context: AudioContext | null = null;
     let chain: AudioChain | null = null;
     try {
-      const AudioCtx = window.AudioContext
-        || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      context = new AudioCtx();
+      // `context` stays nullable for the cleanup below; the graph's closures read `audio`.
+      const audio = context = new AudioContext();
       // A context the policy holds suspended would silence the captured
       // element; leave it alone until a gesture.
       const policy = (navigator as Navigator & { getAutoplayPolicy?(type: 'audiocontext'): string }).getAutoplayPolicy?.('audiocontext');
@@ -167,7 +165,8 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
         load: loadEcho,
         onUnavailable: () => {
           video.dataset.theaterEchoUnavailable = 'true';
-          video.dispatchEvent(new CustomEvent(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
+          // dispatchAudioSettings would cost this bundle a function for one call.
+          video.dispatchEvent(new Event(AUDIO_SETTINGS_EVENT, { bubbles: true, composed: true }));
         }
       });
       // Ended, or emptied for the next media: nothing is left for the effects to hold on to.
@@ -189,6 +188,9 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
           onError: error => console.error('[Theater Everywhere Main World] Web Audio state failed:', error)
         }),
         playbackChanged: () => {
+          // Nothing compensates this delay once the element is routed; the controls add the chain's own and tell
+          // the viewer when it is noticeable (routedAudioDelay). Every settings event and gesture refreshes it.
+          video.dataset.theaterAudioOutput = audio.baseLatency + audio.outputLatency + ' ' + audio.sampleRate;
           graph.lifecycle.reconcile();
           if (!graph.disposed) graph.chain.setIdle(isIdle());
         }
@@ -199,7 +201,7 @@ export function installMediaAudioRuntime(loadEcho?: EchoLoader): void {
       context.addEventListener('statechange', graph.playbackChanged);
       refreshObservation();
       video.dataset.theaterBoostReady = 'true';
-      window.dispatchEvent(new CustomEvent('theater-everywhere-boost-ready'));
+      window.dispatchEvent(new Event('theater-everywhere-boost-ready'));
       graph.playbackChanged();
     } catch (error) {
       retiredVideos.add(video);

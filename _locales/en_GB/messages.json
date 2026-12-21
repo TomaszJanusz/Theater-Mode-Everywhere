@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "Audio settings are unavailable for this video"
   },
+  "audioDelayNotice": {
+    "message": "Sound lags the picture by about $DELAY$ ms on this audio device. To fix it, turn off audio effects and volume boost, then reload the page.",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "Voice boost: $1",
     "placeholders": {

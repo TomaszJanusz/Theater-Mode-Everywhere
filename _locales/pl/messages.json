@@ -121,6 +121,15 @@
   "audioUnavailableHud": {
     "message": "Ustawienia dźwięku są niedostępne dla tego wideo"
   },
+  "audioDelayNotice": {
+    "message": "Na tym urządzeniu audio dźwięk spóźnia się względem obrazu o około $DELAY$ ms. Aby to naprawić, wyłącz efekty dźwięku i wzmocnienie głośności, a potem odśwież stronę.",
+    "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",
+    "placeholders": {
+      "delay": {
+        "content": "$1"
+      }
+    }
+  },
   "voiceBoostHud": {
     "message": "Wzmocnienie głosu: $1",
     "placeholders": {
