@@ -10,13 +10,15 @@ import {
 import { CAPTION_STYLE_STORAGE_KEY, DEFAULT_CAPTION_STYLE, resolveCaptionStyle, type CaptionStyle } from '../media-features/caption-style';
 import { MEDIA_PROVIDER_IDS, type MediaProviderId } from '../media-features/provider-flags';
 import { createSessionId } from '../protocol/frame-messages';
+import { resolveTheaterVolume, THEATER_VOLUME_KEY } from '../ui/volume-level';
 
 /**
  * Settings that hold a record of fields or a map per service are saved by the background alone. A page's copy of
  * them can be older than storage: another tab may have saved since, and a frozen or back/forward-cached page misses
  * change events. So a page never writes its copy back. It sends only the viewer's change, and the background merges
  * that into what storage holds, one update at a time. A single-value setting needs none of this: a page writes the
- * viewer's new value.
+ * viewer's new value. The theater volume is the exception: a page saves it once the viewer stops changing it, which
+ * can be as the page leaves, and only this path survives that.
  */
 export const SETTING_UPDATE_ACTION = 'update-setting';
 
@@ -35,7 +37,8 @@ export type SettingUpdate =
   | { key: typeof CAPTION_STYLE_STORAGE_KEY; changes: Partial<CaptionStyle> }
   | { key: typeof CAPTION_PREF_STORAGE_KEY; host: string; preference: CaptionLanguagePreference }
   // Null returns the service to its default.
-  | { key: typeof AUDIO_PREF_STORAGE_KEY; host: string; preference: string | null };
+  | { key: typeof AUDIO_PREF_STORAGE_KEY; host: string; preference: string | null }
+  | { key: typeof THEATER_VOLUME_KEY; level: number };
 
 /**
  * Sends the viewer's change to the background; settles once it is saved and rejects when it was not. A page that is
@@ -46,6 +49,38 @@ export async function sendSettingUpdate(update: SettingUpdate, leaving?: boolean
   const key = leaving ? `${LEFT_UPDATE_PREFIX}${Date.now()}${createSessionId()}` : undefined;
   if (key) void chrome.storage.local.set({ [key]: update });
   if (!await chrome.runtime.sendMessage({ action: SETTING_UPDATE_ACTION, update, key })) throw new Error('Not saved');
+}
+
+/** A change a page saves once the viewer stops making it. */
+export interface DeferredSave {
+  /** (Re)starts the wait; the first call also arranges to save as the page goes. */
+  schedule(): void;
+  /** Saves a waiting change now; with `pagehide` as its argument, as a page that is leaving. */
+  flush(leaving?: Event): void;
+}
+
+/**
+ * Calls `save` once `delay` ms pass without another {@link DeferredSave.schedule}, or at once with `pagehide`, so a
+ * drag or a held key costs one save and a change made just before leaving is not lost. `save` sends what is waiting
+ * with {@link sendSettingUpdate}, passing on whether the page is leaving.
+ */
+export function deferSave(save: (leaving: boolean) => void, delay: number): DeferredSave {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = (leaving?: Event) => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    window.removeEventListener('pagehide', flush);
+    save(!!leaving);
+  };
+  return {
+    schedule() {
+      if (timer === undefined) window.addEventListener('pagehide', flush);
+      else clearTimeout(timer);
+      timer = setTimeout(flush, delay);
+    },
+    flush
+  };
 }
 
 /**
@@ -95,6 +130,10 @@ export function readSettingUpdate(value: unknown): SettingUpdate | null {
     const changes = readCaptionStyleChanges(value.changes);
     return changes ? { key: value.key, changes } : null;
   }
+  if (value.key === THEATER_VOLUME_KEY) {
+    const level = resolveTheaterVolume(value.level);
+    return level ? { key: value.key, level } : null;
+  }
   return readServiceUpdate(value);
 }
 
@@ -128,6 +167,8 @@ export function applySettingUpdate(stored: unknown, update: SettingUpdate): unkn
       return upsertCaptionPreference(resolveCaptionPreferenceMap(stored), update.host, update.preference);
     case AUDIO_PREF_STORAGE_KEY:
       return upsertAudioPreference(resolveAudioPreferences(stored), update.host, update.preference);
+    case THEATER_VOLUME_KEY:
+      return update.level;
   }
 }
 

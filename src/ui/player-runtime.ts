@@ -1,7 +1,7 @@
 import { CHAT_PREFERENCES_KEY } from '../chat/preferences';
 import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
-import { sendSettingUpdate } from '../core/setting-updates';
+import { deferSave, sendSettingUpdate } from '../core/setting-updates';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
 import { registeredHostPlayback, registeredHostVolume } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
@@ -33,7 +33,7 @@ import {
 import { createAutoTheaterRuntime, type AutoTheaterRuntime } from './auto-theater-runtime';
 import { togglePictureInPicture } from './picture-in-picture';
 import { VOLUME_BOOST_STORAGE_KEY, resolveVolumeBoostEnabled } from './volume-boost-settings';
-import { nextVolumeLevel } from './volume-level';
+import { nextVolumeLevel, resolveTheaterVolume, THEATER_VOLUME_KEY } from './volume-level';
 import { probeMediaCors } from '../platform/media-cors-probe';
 import { reloadForWebAudio } from '../platform/web-audio-reload';
 import {
@@ -534,10 +534,41 @@ function adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void {
   const current = video.logicalVolume ?? (video.muted ? 0 : video.volume);
   video.logicalVolume = nextVolumeLevel(current, direction, volumeCeiling(video, ui().volumeBoost));
   if (direction === 'up' && video.muted) video.muted = false;
-  applyVolumeAndBoost(video, video.logicalVolume);
+  setVolumeLevel(video, video.logicalVolume);
   rememberAudibleVolume(video, video.logicalVolume);
   triggerVolumeIndicator(video.logicalVolume, video.muted, direction);
   refs.onVolumeAdjustedCallback?.();
+}
+
+/** TME's own volume ({@link THEATER_VOLUME_KEY}), as this page last saw or set it. */
+let theaterVolume: number | undefined;
+/** The level this page chose and has not sent yet: another tab's level can reach `theaterVolume` meanwhile. */
+let unsavedVolume: number | undefined;
+const volumeSave = deferSave(leaving => {
+  sendSettingUpdate({ key: THEATER_VOLUME_KEY, level: unsavedVolume! }, leaving).catch(() => {});
+}, 1000);
+
+/**
+ * Theater starts at TME's volume, whatever the service; the host keeps it after theater, as after any change made there.
+ * Mute stays the host's: unmuting a video that plays without a gesture can make the browser pause it.
+ */
+function applyTheaterVolume(video: PlaybackSurface): void {
+  if (theaterVolume === undefined) return;
+  const level = Math.min(volumeCeiling(video, ui().volumeBoost), theaterVolume);
+  video.logicalVolume = level;
+  rememberAudibleVolume(video, level);
+  applyVolumeAndBoost(video, level);
+}
+
+/**
+ * The viewer's own level, from the slider or a step: it becomes TME's volume, saved once the viewer stops changing it.
+ * Silence is a mute, which is not saved: the audible level stays.
+ */
+function setVolumeLevel(video: PlaybackSurface, level: number): void {
+  applyVolumeAndBoost(video, level);
+  if (level <= 0) return;
+  theaterVolume = unsavedVolume = level;
+  volumeSave.schedule();
 }
 
 function applyVolumeAndBoost(video: PlaybackSurface, sliderValue: number): void {
@@ -773,7 +804,8 @@ function bindChromeActions(): void {
     hideHelpOverlay,
     showHelpOverlay,
     toggleHelpOverlay,
-    applyVolumeAndBoost,
+    applyTheaterVolume,
+    setVolumeLevel,
     adjustVolume,
     rememberAudibleVolume,
     restoreAudibleVolume,
@@ -1406,7 +1438,8 @@ async function checkBlacklistAndInit(): Promise<void> {
       RAISE_ONLY_WITH_SUBTITLES_STORAGE_KEY,
       CAPTION_STYLE_STORAGE_KEY,
       CAPTION_PREF_STORAGE_KEY,
-      AUDIO_PREF_STORAGE_KEY
+      AUDIO_PREF_STORAGE_KEY,
+      THEATER_VOLUME_KEY
     ]);
     if (epoch !== settingsLoadEpoch) return;
     await languageRuntime.set(data[LANGUAGE_STORAGE_KEY], languageRevision);
@@ -1441,6 +1474,7 @@ async function checkBlacklistAndInit(): Promise<void> {
     applyCaptionStyleToTheater(ui().captionStyle);
     refs.captionPreferenceMap = resolveCaptionPreferenceMap(data[CAPTION_PREF_STORAGE_KEY]);
     refs.audioPreferenceMap = resolveAudioPreferences(data[AUDIO_PREF_STORAGE_KEY]);
+    theaterVolume = resolveTheaterVolume(data[THEATER_VOLUME_KEY]);
     
     const isBlacklisted = resolveDomainPolicy(currentHostname, blacklist).effective;
     autoTheaterPolicyAllowed = !isBlacklisted;
@@ -2906,6 +2940,8 @@ export function bootstrapPlayerRuntime(): void {
       if (changes[AUDIO_PREF_STORAGE_KEY]) {
         refs.audioPreferenceMap = resolveAudioPreferences(changes[AUDIO_PREF_STORAGE_KEY].newValue);
       }
+      // Kept for the next theater session: a level chosen in another tab does not change this tab's sound now.
+      if (changes[THEATER_VOLUME_KEY]) theaterVolume = resolveTheaterVolume(changes[THEATER_VOLUME_KEY].newValue);
       if (providerFlagsChanged) {
         const merged: Record<string, unknown> = {
           ...mediaProviderFlagStorageUpdate(refs.providerFlags)
