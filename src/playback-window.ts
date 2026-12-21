@@ -1,3 +1,4 @@
+import { isBoundedDuration, isUnboundedDuration } from './media-duration';
 import { isPlaybackSurface, nativeVideoOf, type PlaybackSurface } from './playback-surface';
 import { encodeMediaSeekDetail, MEDIA_SEEK_EVENT } from './protocol/media-seek';
 import {
@@ -85,7 +86,7 @@ function seekableBounds(video: HTMLVideoElement): { start: number; end: number }
 
 function finiteDuration(video: HTMLVideoElement): number | null {
   const mediaDuration = video.duration;
-  if (!Number.isFinite(mediaDuration) || mediaDuration <= 0) return null;
+  if (!isBoundedDuration(mediaDuration) || mediaDuration <= 0) return null;
   return mediaDuration;
 }
 
@@ -192,8 +193,8 @@ export function playbackWindow(
   const unknownVod = unknownLengthVodWindow(video);
   if (unknownVod) return unknownVod;
 
-  // Infinity with no VOD prefix is a live stream. NaN is only "not loaded yet".
-  if (video.duration === Number.POSITIVE_INFINITY) return liveWindow(video);
+  // An unbounded duration with no VOD prefix is a live stream. NaN is only "not loaded yet".
+  if (isUnboundedDuration(video.duration)) return liveWindow(video);
   return {
     start: 0,
     end: 0,

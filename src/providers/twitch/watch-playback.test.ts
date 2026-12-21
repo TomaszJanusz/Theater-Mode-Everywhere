@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
+import { LIVE_DURATIONS } from '../../test-utils/live-duration';
+
 import { twitchWatchIdentity, twitchWatchPlayback } from './watch-playback';
 
 type FakePlayer = { login?: string; state?: string; broadcast?: string };
@@ -93,7 +96,9 @@ describe('Twitch VOD main video', () => {
   });
 
   it('rejects the previous live channel video during SPA entry', () => {
-    assert.equal(twitchWatchPlayback.mainVideo(documentWith([video(Infinity, { login: 'hasanabi' })]), vod), null);
+    for (const duration of LIVE_DURATIONS) {
+      assert.equal(twitchWatchPlayback.mainVideo(documentWith([video(duration, { login: 'hasanabi' })]), vod), null, `duration ${duration}`);
+    }
   });
 
   it('fails closed with no player, several players or an auxiliary video', () => {
@@ -113,9 +118,11 @@ describe('Twitch live main video', () => {
   const main = (element: HTMLVideoElement, purpose?: 'replacement') => twitchWatchPlayback.mainVideo(documentWith([element]), live, purpose);
   const preparing = (element: HTMLVideoElement) => twitchWatchPlayback.preparingVideo?.(documentWith([element]), live);
 
-  it("confirms the player once it has loaded the URL's channel live", () => {
-    const element = video(Infinity, { login: 'hasanabi' });
-    assert.equal(main(element), element);
+  it("confirms the player once it has loaded the URL's channel live, as Chromium and Firefox report it", () => {
+    for (const duration of LIVE_DURATIONS) {
+      const element = video(duration, { login: 'hasanabi' });
+      assert.equal(main(element), element, `duration ${duration}`);
+    }
     assert.equal(main(video(Infinity, { login: 'HasanAbi' })) !== null, true, 'logins compare case-insensitively');
   });
 

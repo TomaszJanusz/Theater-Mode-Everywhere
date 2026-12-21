@@ -1,6 +1,7 @@
 import { DisposableScope } from '../core/disposable-scope';
 import type { EndScreenSource, PlaybackEndSource } from '../core/end-screen';
 import type { ServiceActionSource } from '../core/service-actions';
+import { isBoundedDuration } from '../media-duration';
 import type { PlaybackSurface } from '../playback-surface';
 
 import { strokeIcon, type HudHost } from './hud';
@@ -21,7 +22,7 @@ const EVENTS = ['ended', 'seeking', 'emptied', 'loadstart'];
 
 /**
  * Covers the picture in black once the media or its provider reports a real end: never a pause near the end, a loop
- * (which never ends) or a live stream (infinite duration). It shows after ENDED_CURTAIN_DELAY_MS and leaves on replay,
+ * (which never ends) or a live stream (unbounded duration). It shows after ENDED_CURTAIN_DELAY_MS and leaves on replay,
  * a seek back or new media.
  *
  * In the middle it mirrors `controls`, the bar's play button (which `changed(true)` has just turned into Replay) and
@@ -84,7 +85,7 @@ export function mountEndedCurtain(
     }
     announcePlayerStatus(ctx.t('videoEnded'));
   };
-  const over = () => playbackEnd?.ended() ?? (media.ended && media.duration < Infinity);
+  const over = () => playbackEnd?.ended() ?? (media.ended && isBoundedDuration(media.duration));
   const ended = () => over() && !source?.hostEndsPlayback() && !host?.hostEndsPlayback?.();
   const sync = () => {
     if (scope.isDisposed) return;

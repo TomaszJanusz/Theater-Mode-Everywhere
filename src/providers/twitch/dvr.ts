@@ -1,3 +1,4 @@
+import { isBoundedDuration, isUnboundedDuration } from '../../media-duration';
 import { LIVE_EDGE_SECONDS } from '../timeline-limits';
 
 /**
@@ -114,12 +115,12 @@ export function decodeTwitchDvrState(raw: unknown): TwitchDvrState | null {
 }
 
 /**
- * Whether the media element agrees with the published phase: a live load reports an infinite duration, the recording
+ * Whether the media element agrees with the published phase: a live load reports an unbounded duration, the recording
  * a finite one. Between the two (a swap's `NaN`, or an event that reached the bar before MAIN republished) the state
  * describes another load and must not place the clock.
  */
 export function twitchDvrMatchesMedia(state: TwitchDvrState, duration: number): boolean {
-  return state.phase === 'live' ? duration === Number.POSITIVE_INFINITY : Number.isFinite(duration) && duration > 0;
+  return state.phase === 'live' ? isUnboundedDuration(duration) : isBoundedDuration(duration) && duration > 0;
 }
 
 type Media = { currentTime: number; duration: number };

@@ -1,3 +1,4 @@
+import { isUnboundedDuration } from '../../media-duration';
 import type { WatchPlayback } from '../watch-playback';
 
 import { BILIBILI_NAVIGATE_EVENT } from './history';
@@ -39,7 +40,7 @@ function contentVideo(doc: Document, identity: string): HTMLVideoElement | null 
     // against the sole content video, never a document-wide first video or mini player.
     const videos = root.querySelectorAll('.bpx-player-primary-area .bpx-player-video-wrap > video');
     const video = videos.length === 1 ? videos[0] : null;
-    return video instanceof HTMLVideoElement && player?.mediaElement?.() === video && video.duration !== Infinity ? video : null;
+    return video instanceof HTMLVideoElement && player?.mediaElement?.() === video && !isUnboundedDuration(video.duration) ? video : null;
   } catch {
     return null;
   }

@@ -1396,11 +1396,6 @@
       "count": 1
     }
   },
-  "src/providers/twitch/watch-playback.test.ts": {
-    "import/order": {
-      "count": 1
-    }
-  },
   "src/providers/ui-refresh.browser.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 7

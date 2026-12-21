@@ -1,3 +1,4 @@
+import { isUnboundedDuration } from '../../media-duration';
 import type { WatchPlayback } from '../watch-playback';
 
 import { PATREON_NAVIGATE_EVENT } from './navigation';
@@ -32,7 +33,7 @@ function singleMuxVideo(doc: Document): HTMLVideoElement | null {
   const player = players[0] as HTMLElement & { streamType?: unknown };
   if (/live/i.test(player.getAttribute('stream-type') ?? '') || /live/i.test(String(player.streamType ?? ''))) return null;
   const videos = deepVideos(player);
-  if (videos.length !== 1 || videos[0].duration === Infinity) return null;
+  if (videos.length !== 1 || isUnboundedDuration(videos[0].duration)) return null;
   if (Array.from(doc.querySelectorAll('video')).some(video => !player.contains(video) && !video.paused)) return null;
   return videos[0];
 }
@@ -44,7 +45,7 @@ function singleMuxVideo(doc: Document): HTMLVideoElement | null {
 function singleNativeVideo(doc: Document): HTMLVideoElement | null {
   if (doc.querySelector('mux-player')) return null;
   const videos = deepVideos(doc);
-  return videos.length === 1 && videos[0].duration !== Infinity ? videos[0] : null;
+  return videos.length === 1 && !isUnboundedDuration(videos[0].duration) ? videos[0] : null;
 }
 
 function singlePostVideo(doc: Document): HTMLVideoElement | null {
