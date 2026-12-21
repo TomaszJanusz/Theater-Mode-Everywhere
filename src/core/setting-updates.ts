@@ -22,6 +22,9 @@ import { resolveTheaterVolume, THEATER_VOLUME_KEY } from '../ui/volume-level';
  */
 export const SETTING_UPDATE_ACTION = 'update-setting';
 
+/** Where a setting is stored: the theater volume belongs to this device's speakers, every other setting syncs. */
+export const settingArea = (key: string): 'local' | 'sync' => key === THEATER_VOLUME_KEY ? 'local' : 'sync';
+
 /**
  * A page that is leaving has no reliable way out: Chromium drops a message sent on `pagehide` while the background
  * sleeps, and Firefox drops a `chrome.storage.local` write made then. So it does both under one key: it stores the
@@ -198,7 +201,7 @@ export interface SettingUpdateQueue {
 
 /**
  * The one writer of these settings. Updates run one after another, so two tabs' updates never interleave their read
- * and write, and one that changes nothing writes nothing: a change costs at most one sync write.
+ * and write, and one that changes nothing writes nothing: a change costs at most one write, in its {@link settingArea}.
  *
  * An update a page left has a key, and each key is applied once in the background's lifetime, when its turn comes:
  * the page also sent it, and an entry that wakes the background is seen both at start and as it is stored. A later

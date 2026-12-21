@@ -42,8 +42,7 @@ const PROVIDER_SCENARIOS: ReadonlyArray<{ name: string; syncWrites: number; run:
   { name: 'assertIqiyiProvider', syncWrites: 7, run: assertIqiyiProvider },
   { name: 'assertBilibiliProvider', syncWrites: 11, run: assertBilibiliProvider },
   { name: 'assertBilibiliTvProvider', syncWrites: 7, run: assertBilibiliTvProvider },
-  // Four integration toggles, plus the one theater volume its single volume step saves.
-  { name: 'assertYoutubeProvider', syncWrites: 5, run: assertYoutubeProvider },
+  { name: 'assertYoutubeProvider', syncWrites: 4, run: assertYoutubeProvider },
   { name: 'assertTwitchProvider', syncWrites: 10, run: assertTwitchProvider },
   { name: 'assertDisneyProvider', syncWrites: 3, run: assertDisneyProvider },
   { name: 'assertVikiProvider', syncWrites: 7, run: assertVikiProvider },

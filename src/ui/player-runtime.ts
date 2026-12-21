@@ -540,34 +540,41 @@ function adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void {
   refs.onVolumeAdjustedCallback?.();
 }
 
-/** TME's own volume ({@link THEATER_VOLUME_KEY}), as this page last saw or set it. */
-let theaterVolume: number | undefined;
-/** The level this page chose and has not sent yet: another tab's level can reach `theaterVolume` meanwhile. */
+/** TME's own volume ({@link THEATER_VOLUME_KEY}) as storage holds it, as far as this page knows: read, reported or sent. */
+let storedVolume: number | undefined;
+/** A level the viewer chose in this page and it has not sent yet, newer than `storedVolume`; none after a change to 0. */
 let unsavedVolume: number | undefined;
+/** The theater session's level: TME's volume at entry, then whatever theater sets. */
+let sessionVolume: number | undefined;
 const volumeSave = deferSave(leaving => {
-  sendSettingUpdate({ key: THEATER_VOLUME_KEY, level: unsavedVolume! }, leaving).catch(() => {});
+  if (!unsavedVolume) return;
+  storedVolume = unsavedVolume;
+  unsavedVolume = undefined;
+  sendSettingUpdate({ key: THEATER_VOLUME_KEY, level: storedVolume }, leaving).catch(() => {});
 }, 1000);
 
 /**
- * Theater starts at TME's volume, whatever the service; the host keeps it after theater, as after any change made there.
- * Mute stays the host's: unmuting a video that plays without a gesture can make the browser pause it.
+ * Sets the session's level on a theater surface that is mounting: TME's volume at entry, whatever the service, and the
+ * session's own level at a later mount (a new language, a replacement video, a provider rebind), so a level chosen in
+ * another tab never changes a tab that plays. Mute stays the host's: unmuting a video that plays without a gesture can
+ * make the browser pause it. A host at volume 0 that is not muted gets the level. The host keeps it after theater.
  */
 function applyTheaterVolume(video: PlaybackSurface): void {
-  if (theaterVolume === undefined) return;
-  const level = Math.min(volumeCeiling(video, ui().volumeBoost), theaterVolume);
-  video.logicalVolume = level;
-  rememberAudibleVolume(video, level);
-  applyVolumeAndBoost(video, level);
+  if (sessionVolume === undefined) return;
+  // Applying keeps the level within this surface's ceiling, as the session's level.
+  applyVolumeAndBoost(video, sessionVolume);
+  video.logicalVolume = sessionVolume;
+  rememberAudibleVolume(video, sessionVolume);
 }
 
 /**
- * The viewer's own level, from the slider or a step: it becomes TME's volume, saved once the viewer stops changing it.
- * Silence is a mute, which is not saved: the audible level stays.
+ * The viewer's own level, from the slider or a step: it becomes TME's volume, up to 100%, saved once the viewer stops
+ * changing it. Silence is not saved: a change that ends at 0 drops its save, so the level from before it stays.
  */
 function setVolumeLevel(video: PlaybackSurface, level: number): void {
   applyVolumeAndBoost(video, level);
-  if (level <= 0) return;
-  theaterVolume = unsavedVolume = level;
+  // 0 leaves nothing to save; the wait still restarts, as for any change.
+  unsavedVolume = Math.min(1, level) || undefined;
   volumeSave.schedule();
 }
 
@@ -576,7 +583,8 @@ function applyVolumeAndBoost(video: PlaybackSurface, sliderValue: number): void 
     video.element.setAttribute(THEATER_VIDEO_ATTR, '');
   }
   const ceiling = volumeCeiling(video, ui().volumeBoost);
-  const value = Math.min(ceiling, Math.max(0, sliderValue));
+  // Every level theater sets is the session's: a later mount in the session keeps it.
+  const value = sessionVolume = Math.min(ceiling, Math.max(0, sliderValue));
   const native = video.nativeMedia instanceof HTMLVideoElement ? video.nativeMedia : null;
   if (!video.capabilities.volumeBoost || value <= 1) {
     video.volume = Math.min(1, value);
@@ -1388,12 +1396,17 @@ function hydratePendingUpdate(value: unknown): void {
   uiStore.dispatch({ type: 'HYDRATE', value: { pendingUpdate: pending ? announcedGeneration(pending) : null } });
 }
 
-/** The extension menu row names a pending update; a storage change after the read wins over the snapshot. */
-async function readPendingUpdate(): Promise<void> {
+/**
+ * What this device keeps: the pending update the extension menu row names, and TME's volume. A storage change after
+ * the read wins over the snapshot.
+ */
+async function readLocalSettings(): Promise<void> {
   const revision = pendingUpdateRevision;
   try {
-    const data = await chrome.storage.local.get(PENDING_UPDATE_KEY);
+    const data = await chrome.storage.local.get([PENDING_UPDATE_KEY, THEATER_VOLUME_KEY]);
     if (revision === pendingUpdateRevision) hydratePendingUpdate(data[PENDING_UPDATE_KEY]);
+    // A level reported or sent meanwhile is newer than the read.
+    storedVolume ??= resolveTheaterVolume(data[THEATER_VOLUME_KEY]);
   } catch {
     // An invalidated extension context leaves the row as plain Extension settings.
   }
@@ -1438,8 +1451,7 @@ async function checkBlacklistAndInit(): Promise<void> {
       RAISE_ONLY_WITH_SUBTITLES_STORAGE_KEY,
       CAPTION_STYLE_STORAGE_KEY,
       CAPTION_PREF_STORAGE_KEY,
-      AUDIO_PREF_STORAGE_KEY,
-      THEATER_VOLUME_KEY
+      AUDIO_PREF_STORAGE_KEY
     ]);
     if (epoch !== settingsLoadEpoch) return;
     await languageRuntime.set(data[LANGUAGE_STORAGE_KEY], languageRevision);
@@ -1474,7 +1486,6 @@ async function checkBlacklistAndInit(): Promise<void> {
     applyCaptionStyleToTheater(ui().captionStyle);
     refs.captionPreferenceMap = resolveCaptionPreferenceMap(data[CAPTION_PREF_STORAGE_KEY]);
     refs.audioPreferenceMap = resolveAudioPreferences(data[AUDIO_PREF_STORAGE_KEY]);
-    theaterVolume = resolveTheaterVolume(data[THEATER_VOLUME_KEY]);
     
     const isBlacklisted = resolveDomainPolicy(currentHostname, blacklist).effective;
     autoTheaterPolicyAllowed = !isBlacklisted;
@@ -2609,6 +2620,8 @@ function enterTheaterMode(element: HTMLElement, sessionId?: string, nonce?: stri
   recordEntrySurface(element);
 
   session.rebind(element, sessionId, nonce);
+  // Each session starts at TME's volume: the viewer's latest choice in this page, or what storage holds.
+  sessionVolume = unsavedVolume ?? storedVolume;
   refs.childPlaylistNav = emptyPlaylistNav();
   uiStore.dispatch({ type: 'SET_THEATER_ACTIVE', value: true });
 
@@ -2848,14 +2861,18 @@ export function bootstrapPlayerRuntime(): void {
   }
 
   // The announcement never gates the policy/settings read; until it arrives the row reads Extension settings.
-  if (typeof chrome !== 'undefined' && chrome.storage?.local) void readPendingUpdate();
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) void readLocalSettings();
   checkBlacklistAndInit();
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (areaName === 'local' && changes[PENDING_UPDATE_KEY]) {
-        pendingUpdateRevision++;
-        hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
+      if (areaName === 'local') {
+        if (changes[PENDING_UPDATE_KEY]) {
+          pendingUpdateRevision++;
+          hydratePendingUpdate(changes[PENDING_UPDATE_KEY].newValue);
+        }
+        // Kept for the next theater session: a level chosen in another tab does not change this tab's sound now.
+        if (changes[THEATER_VOLUME_KEY]) storedVolume = resolveTheaterVolume(changes[THEATER_VOLUME_KEY].newValue);
       }
       if (areaName !== 'sync') return;
       for (const [key, change] of Object.entries(changes)) changedDuringRead[key] = change.newValue;
@@ -2940,8 +2957,6 @@ export function bootstrapPlayerRuntime(): void {
       if (changes[AUDIO_PREF_STORAGE_KEY]) {
         refs.audioPreferenceMap = resolveAudioPreferences(changes[AUDIO_PREF_STORAGE_KEY].newValue);
       }
-      // Kept for the next theater session: a level chosen in another tab does not change this tab's sound now.
-      if (changes[THEATER_VOLUME_KEY]) theaterVolume = resolveTheaterVolume(changes[THEATER_VOLUME_KEY].newValue);
       if (providerFlagsChanged) {
         const merged: Record<string, unknown> = {
           ...mediaProviderFlagStorageUpdate(refs.providerFlags)

@@ -25,13 +25,13 @@ The extension saves preferences with the browser's extension storage:
 - Keyboard shortcuts and excluded website host names you add.
 - Subtitle appearance and per-site subtitle preferences: on/off, language or track label, and whether the track is automatically generated. These preferences are keyed by site host name.
 - Per-site audio language: the language or "original" of the audio track you last chose on that site, keyed by site host name the same way.
-- Audio enhancement and volume-boost choices, the volume last chosen in theater mode, and whether to pause other tabs; video fit, picture alignment, subtitle-dependent layout, automatic theater entry and control visibility.
+- Audio enhancement and volume-boost choices, and whether to pause other tabs; video fit, picture alignment, subtitle-dependent layout, automatic theater entry and control visibility.
 - Native chat visibility, width and theme by service; Rich Theater Experience and SponsorBlock-marker switches.
 - Interface language, accent color and accessibility choices (contrast, transparency and motion).
 
 These use `storage.sync`. If browser sync is enabled, settings — including excluded host names and per-site subtitle and audio language preferences — can sync through your Google, Mozilla or Microsoft browser account. They are not accessible to the developer. They are settings, not a browsing-history log.
 
-`storage.local` holds the version of an update whose highlights you have not opened yet, whether this device has been through the first-run setup, plus a one-time settings-migration flag. The extension persistently stores only settings and these housekeeping flags, not captions, images, page content or playback history. You can change settings in the extension and remove its stored data through your browser's extension-data controls; browser sync is controlled by your browser.
+`storage.local` holds the volume last chosen in theater mode (it suits this device's speakers, so it does not sync), the version of an update whose highlights you have not opened yet, whether this device has been through the first-run setup, plus a one-time settings-migration flag. The extension persistently stores only settings and these housekeeping flags, not captions, images, page content or playback history. You can change settings in the extension and remove its stored data through your browser's extension-data controls; browser sync is controlled by your browser.
 
 ## Permissions
 

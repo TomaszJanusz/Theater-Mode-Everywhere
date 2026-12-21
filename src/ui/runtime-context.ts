@@ -90,9 +90,9 @@ export type PlayerChromeActions = {
   showHelpOverlay(): void;
   toggleHelpOverlay(): void;
   adjustVolume(video: PlaybackSurface, direction: 'up' | 'down'): void;
-  /** Sets TME's own volume on a theater surface that is mounting; the host's level stays until the viewer chooses one. */
+  /** Sets the session's level (TME's volume at entry) on a mounting surface; the host's stays until the viewer chooses one. */
   applyTheaterVolume(video: PlaybackSurface): void;
-  /** The viewer's own level: applied, and saved as TME's volume. */
+  /** The viewer's own level: applied, and saved as TME's volume unless it is 0. */
   setVolumeLevel(video: PlaybackSurface, level: number): void;
   rememberAudibleVolume(video: PlaybackSurface, volume: number): void;
   restoreAudibleVolume(video: PlaybackSurface): number;

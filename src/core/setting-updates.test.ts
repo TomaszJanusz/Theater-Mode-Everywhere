@@ -4,7 +4,7 @@ import { describe, it, type TestContext } from 'node:test';
 import { DEFAULT_CAPTION_STYLE } from '../media-features/caption-style';
 
 import {
-  applySettingUpdate, createSettingUpdateQueue, deferSave, readLeftKey, readSettingUpdate, type SettingUpdate
+  applySettingUpdate, createSettingUpdateQueue, deferSave, readLeftKey, readSettingUpdate, settingArea, type SettingUpdate
 } from './setting-updates';
 
 const chat = (changes: object, shown = { visible: true, width: 340, theme: 'native' }) =>
@@ -194,14 +194,16 @@ describe('setting updates', () => {
     assert.deepEqual(store.nativeChatPreferences, { youtube: { ...SHOWN, width: 500 } });
   });
 
-  it('stores one theater volume for every service: the level sent replaces the stored one, and only an audible level is read', async () => {
+  it('stores one theater volume for every service on this device: the level sent replaces the stored one, and only an audible level up to 100% is read', async () => {
     const volume = (level: unknown) => readSettingUpdate({ key: 'theaterVolume', level });
     assert.deepEqual(volume(0.8), { key: 'theaterVolume', level: 0.8 });
-    assert.deepEqual(volume(1.5), { key: 'theaterVolume', level: 1.5 }, 'up to the boost ceiling');
-    // Silence is a mute, which is not saved; nothing outside the slider's range, and no number in disguise.
-    for (const level of [0, -0.2, 1.51, Number.NaN, Number.POSITIVE_INFINITY, '0.8', null, undefined]) {
+    assert.deepEqual(volume(1), { key: 'theaterVolume', level: 1 });
+    // Silence is not saved, nor a boost gain; no number in disguise either.
+    for (const level of [0, -0.2, 1.05, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '0.8', null, undefined]) {
       assert.equal(volume(level), null, String(level));
     }
+    assert.equal(settingArea('theaterVolume'), 'local', 'it suits this device\'s speakers');
+    assert.equal(settingArea('captionStyle'), 'sync');
     assert.equal(applySettingUpdate(0.3, volume(0.8)!), 0.8);
 
     const { store, writes, storage } = fakeStorage({ theaterVolume: 0.8 });

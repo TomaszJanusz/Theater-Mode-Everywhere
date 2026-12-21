@@ -1,5 +1,3 @@
-import { MAX_VOLUME_LEVEL } from './ui/volume-level';
-
 export type PlaybackRangeList = {
   readonly length: number;
   start(index: number): number;
@@ -60,7 +58,7 @@ export function isPlaybackSurface(value: object | null | undefined): value is Pl
 }
 
 export function volumeCeiling(surface: PlaybackSurface, boostEnabled: boolean): number {
-  return surface.capabilities.volumeBoost && boostEnabled ? MAX_VOLUME_LEVEL : 1;
+  return surface.capabilities.volumeBoost && boostEnabled ? 1.5 : 1;
 }
 
 export function rangesFromPairs(pairs: Array<{ start: number; end: number }> | null | undefined): PlaybackRangeList {

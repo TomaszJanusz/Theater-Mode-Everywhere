@@ -11,8 +11,11 @@ import { PROVIDER_ENTRIES, bundleModules, playerStylesheets } from '../test-util
 import { exitTheater } from '../test-utils/player-scenarios/state';
 import { testEngines } from '../test-utils/test-engines';
 
-// TME keeps one volume of its own: the level last chosen in theater, in any tab and on any service. Two tabs of one
-// profile share `chrome.storage.sync`, and their saves go through the background's queue, as in the extension.
+import { ENTRY_SHORTCUT_ATTRIBUTE } from './entry-shortcuts';
+
+// TME keeps one volume of its own on a device: the level last chosen in theater, in any tab and on any service. Two
+// tabs of one profile share `chrome.storage.local`, and their saves go through the background's queue, as in the
+// extension.
 
 const browsers = sharedEngineBrowsers();
 const BUNDLE = bundleModules([
@@ -27,6 +30,12 @@ const VOD = readFileSync(new URL('../../test/fixtures/vod.webm', import.meta.url
 /** A plain `<video>` at the element's own full volume. */
 const PLAIN = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#111}video{width:960px;height:540px;display:block}</style>
 <video src="/fixtures/vod.webm" playsinline></video>`;
+
+/** Two videos: theater takes the larger, and the switch shortcut moves it to the other, which plays at 30%. */
+const TWO = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#111}video{display:block}</style>
+<video id="first" src="/fixtures/vod.webm" playsinline style="width:960px;height:540px"></video>
+<video id="second" src="/fixtures/vod.webm?second" playsinline style="width:480px;height:270px"></video>
+<script>document.getElementById('second').volume = 0.3;</script>`;
 
 /**
  * YouTube's volume model (see `providers/youtube/volume.browser.test.ts`): its player keeps a level of its own, starts
@@ -54,6 +63,7 @@ const YOUTUBE = `<!doctype html><meta charset="utf-8"><style>body{margin:0;backg
 </script>`;
 
 const PLAIN_URL = 'https://first.example/watch';
+const TWO_URL = 'https://two.example/watch';
 const YOUTUBE_URL = 'https://www.youtube.com/watch?v=volumevolume';
 
 type Saved = Record<string, unknown>;
@@ -63,46 +73,60 @@ async function serveFixtures(context: BrowserContext): Promise<void> {
   const fulfill = (route: Route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/fixtures/vod.webm') return route.fulfill({ contentType: 'video/webm', body: VOD });
-    return route.fulfill({ contentType: 'text/html', body: url.hostname === 'www.youtube.com' ? YOUTUBE : PLAIN });
+    const page = { 'www.youtube.com': YOUTUBE, 'two.example': TWO }[url.hostname] ?? PLAIN;
+    return route.fulfill({ contentType: 'text/html', body: page });
   };
   await context.route('https://www.youtube.com/**', fulfill);
   await context.route('https://*.example/**', fulfill);
 }
 
-/**
- * Storage shared by the tabs of `context`. `volumes` lists the stored theater volume after each write, so a test sees
- * every write, and `stored` waits until storage holds a level.
- */
-async function sharedStorage(context: BrowserContext, store: Saved, missesEvents?: (page: Page) => boolean) {
+/** Storage shared by the tabs of `context`; `local` holds TME's volume, and `volumes` lists each one written. */
+async function sharedStorage(context: BrowserContext, local: Saved, options: { sync?: Saved; missesEvents?: (page: Page) => boolean } = {}) {
   const volumes: unknown[] = [];
-  const waiters = new Set<() => void>();
-  await installContextChromeStub(context, store, {
-    missesEvents,
-    onWrite: () => {
-      volumes.push(store.theaterVolume);
-      for (const check of [...waiters]) check();
+  await installContextChromeStub(context, options.sync ?? { keepControlsVisible: true }, {
+    local,
+    missesEvents: options.missesEvents,
+    onWrite: values => {
+      if (Object.hasOwn(values, 'theaterVolume')) volumes.push(values.theaterVolume);
     }
   });
-  const stored = (level: number) => new Promise<void>(resolve => {
-    const check = () => {
-      if (store.theaterVolume !== level) return;
-      waiters.delete(check);
-      resolve();
-    };
-    waiters.add(check);
-    check();
-  });
-  return { volumes, stored };
+  return volumes;
 }
 
-async function openTab(context: BrowserContext, url: string): Promise<Page> {
+type VolumeSaves = Array<{ level: unknown; done: unknown }>;
+
+/**
+ * Waits until `page` has sent `level` as TME's volume and the background has saved it. The stub settles a send once
+ * every other tab has had the change event, so afterwards they all know the level.
+ */
+async function stored(page: Page, level: number): Promise<void> {
+  await page.waitForFunction(level => (window as unknown as { volumeSaves: VolumeSaves }).volumeSaves.some(save => save.level === level), level, { timeout: 5_000 });
+  await page.evaluate(() => Promise.all((window as unknown as { volumeSaves: VolumeSaves }).volumeSaves.map(save => save.done)));
+}
+
+async function openTab(context: BrowserContext, url: string, clock = false): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
+  if (clock) await page.clock.install();
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 1);
+  // Records each theater volume the page sends, with the send's promise: see `stored`.
+  await page.evaluate(() => {
+    const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
+    const send = runtime.sendMessage;
+    const saves: VolumeSaves = (window as unknown as { volumeSaves: VolumeSaves }).volumeSaves = [];
+    runtime.sendMessage = message => {
+      const done = send(message);
+      const { update } = message as { update?: { key?: unknown; level?: unknown } };
+      if (update?.key === 'theaterVolume') saves.push({ level: update.level, done });
+      return done;
+    };
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('video')].every(video => video.readyState >= 1));
   await page.addStyleTag({ content: STYLES.page });
   await page.addScriptTag({ content: BUNDLE });
   await page.evaluate(`TheaterVolume.installMainWorldRuntime(); TheaterVolume.setPlayerUiCss(${JSON.stringify(STYLES.ui)}); TheaterVolume.bootstrapPlayerRuntime();`);
+  // The runtime takes the theater key once it has read the settings; it publishes its entry keys as it does.
+  await page.waitForFunction(name => document.documentElement.hasAttribute(name), ENTRY_SHORTCUT_ATTRIBUTE);
   return page;
 }
 
@@ -114,7 +138,7 @@ async function enterTheater(page: Page): Promise<void> {
 
 const levels = (page: Page): Promise<Levels> => page.evaluate(() => ({
   slider: document.getElementById('theater-everywhere-ui')?.shadowRoot?.querySelector('.theater-volume-slider')?.getAttribute('aria-valuetext') ?? null,
-  element: Math.round(document.querySelector('video')!.volume * 100),
+  element: Math.round((document.querySelector<HTMLVideoElement>('video[data-theater-everywhere]') ?? document.querySelector('video')!).volume * 100),
   youtube: (window as unknown as { yt?: { level: number } }).yt?.level ?? null
 }));
 
@@ -125,10 +149,42 @@ async function expectLevels(page: Page, expected: Levels, message: string): Prom
   assert.deepEqual(await levels(page), expected, message);
 }
 
+const plainLevels = (slider: string, element = Number.parseInt(slider, 10)): Levels => ({ slider, element, youtube: null });
+
 async function press(page: Page, key: string, times: number): Promise<void> {
   await page.bringToFront();
   for (let step = 0; step < times; step += 1) await page.keyboard.press(key);
 }
+
+/** A drag along the slider: one `input` per position. */
+async function drag(page: Page, positions: number[]): Promise<void> {
+  await page.evaluate(values => {
+    const slider = document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelector<HTMLInputElement>('.theater-volume-slider')!;
+    for (const value of values) {
+      slider.value = String(value);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }, positions);
+}
+
+/** The updates the page sends as it goes: a save still waiting for the viewer to stop goes now, to the background. */
+const updatesAsPageGoes = (page: Page): Promise<unknown[]> => page.evaluate(() => {
+  const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
+  const send = runtime.sendMessage;
+  const updates: unknown[] = [];
+  runtime.sendMessage = message => {
+    updates.push((message as { update: unknown }).update);
+    return send(message);
+  };
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+  runtime.sendMessage = send;
+  return JSON.parse(JSON.stringify(updates)) as unknown[];
+});
+
+const audio = (page: Page) => page.evaluate(() => {
+  const video = document.querySelector('video')!;
+  return { volume: Math.round(video.volume * 100), muted: video.muted };
+});
 
 async function newContext(engine: 'chromium' | 'firefox', t: TestContext): Promise<BrowserContext> {
   return browsers[engine].newContext(t, { reducedMotion: 'reduce', viewport: { width: 1280, height: 800 } });
@@ -138,18 +194,18 @@ describe('one theater volume for every tab and service', () => {
   for (const engine of testEngines()) {
     it(`starts every theater session at the level last chosen in any tab, on a plain video and on YouTube, in ${engine}`, { timeout: 60_000 }, async t => {
       const context = await newContext(engine, t);
-      const store: Saved = { keepControlsVisible: true };
-      const { volumes, stored } = await sharedStorage(context, store);
+      const local: Saved = {};
+      const volumes = await sharedStorage(context, local);
       await serveFixtures(context);
       const errors: string[] = [];
       context.on('weberror', error => errors.push(error.error().message));
 
       const plain = await openTab(context, PLAIN_URL);
       await enterTheater(plain);
-      await expectLevels(plain, { slider: '100%', element: 100, youtube: null }, 'until a level is chosen, theater keeps the page\'s');
+      await expectLevels(plain, plainLevels('100%'), 'until a level is chosen, theater keeps the page\'s');
       await press(plain, 'ArrowDown', 4);
-      await expectLevels(plain, { slider: '80%', element: 80, youtube: null }, 'the plain video steps down');
-      await stored(0.8);
+      await expectLevels(plain, plainLevels('80%'), 'the plain video steps down');
+      await stored(plain, 0.8);
       assert.deepEqual(volumes, [0.8], 'four steps cost one write');
 
       // YouTube starts this tab at its own stored level (60); theater sets TME's through YouTube's player.
@@ -162,15 +218,15 @@ describe('one theater volume for every tab and service', () => {
 
       await press(youtube, 'ArrowDown', 6);
       await expectLevels(youtube, { slider: '50%', element: 50, youtube: 50 }, 'YouTube steps down');
-      await stored(0.5);
+      await stored(youtube, 0.5);
       assert.deepEqual(volumes, [0.8, 0.5]);
 
-      // The other tab keeps playing as it was; its next theater session starts at the new level.
-      await expectLevels(plain, { slider: '80%', element: 80, youtube: null }, 'a level chosen elsewhere does not change this tab\'s sound');
+      // The other tab, which has had the change, keeps playing as it was; its next theater session starts at the new level.
+      await expectLevels(plain, plainLevels('80%'), 'a level chosen elsewhere does not change this tab\'s sound');
       await plain.bringToFront();
       await exitTheater(plain);
       await enterTheater(plain);
-      await expectLevels(plain, { slider: '50%', element: 50, youtube: null }, 'the plain video\'s next session starts at YouTube\'s level');
+      await expectLevels(plain, plainLevels('50%'), 'the plain video\'s next session starts at YouTube\'s level');
 
       // A new tab, or the same page reloaded: YouTube offers its stored 60 again, theater starts at TME's level.
       await youtube.close();
@@ -183,9 +239,9 @@ describe('one theater volume for every tab and service', () => {
 
     it(`keeps the level another tab chose when a tab that missed it enters theater, and sends a level chosen just before the page goes, in ${engine}`, { timeout: 60_000 }, async t => {
       const context = await newContext(engine, t);
-      const store: Saved = { keepControlsVisible: true, theaterVolume: 0.8 };
+      const local: Saved = { theaterVolume: 0.8 };
       let frozen: Page | null = null;
-      const { volumes, stored } = await sharedStorage(context, store, page => page === frozen);
+      const volumes = await sharedStorage(context, local, { missesEvents: page => page === frozen });
       await serveFixtures(context);
       const older = await openTab(context, PLAIN_URL);
       const newer = await openTab(context, YOUTUBE_URL);
@@ -194,20 +250,12 @@ describe('one theater volume for every tab and service', () => {
       await enterTheater(newer);
       await expectLevels(newer, { slider: '80%', element: 80, youtube: 80 }, 'YouTube starts at the stored level');
       await press(newer, 'ArrowDown', 6);
-      await stored(0.5);
+      await stored(newer, 0.5);
       // The older tab still holds 0.8: it never sends that back, only a level the viewer chooses there.
       await enterTheater(older);
       await exitTheater(older);
-      const waiting = await older.evaluate(() => {
-        const runtime = (window as unknown as { chrome: { runtime: { sendMessage(message: unknown): unknown } } }).chrome.runtime;
-        const sent: unknown[] = [];
-        runtime.sendMessage = message => { sent.push(message); return Promise.resolve(true); };
-        // A save still waiting for the viewer to stop goes now, as the page goes.
-        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
-        return JSON.parse(JSON.stringify(sent)) as unknown[];
-      });
-      assert.deepEqual(waiting, [], 'a tab that only enters and leaves theater saves nothing');
-      assert.equal(store.theaterVolume, 0.5);
+      assert.deepEqual(await updatesAsPageGoes(older), [], 'a tab that only enters and leaves theater saves nothing');
+      assert.equal(local.theaterVolume, 0.5);
       assert.deepEqual(volumes, [0.5]);
 
       // A drag released just before the page goes: the page sends the level and leaves it in local storage, under one key.
@@ -231,6 +279,82 @@ describe('one theater volume for every tab and service', () => {
       assert.equal(readLeftKey(key), key);
       assert.deepEqual(readSettingUpdate(entry), update, 'one update the background accepts');
       assert.deepEqual(result.sent, [{ action: 'update-setting', update, key }], 'sent under the same key');
+    });
+
+    it(`saves nothing for a change that ends in silence, and keeps a muted host muted, in ${engine}`, { timeout: 60_000 }, async t => {
+      const context = await newContext(engine, t);
+      const local: Saved = { theaterVolume: 0.8 };
+      const volumes = await sharedStorage(context, local);
+      await serveFixtures(context);
+      const page = await openTab(context, PLAIN_URL, true);
+      const level = (value: number) => ({ key: 'theaterVolume', level: value });
+      // The theater key ignores presses for 200 ms after each toggle, and this test re-enters faster than that.
+      const reenter = async () => {
+        await page.clock.runFor(300);
+        await enterTheater(page);
+      };
+
+      await enterTheater(page);
+      await expectLevels(page, plainLevels('80%'), 'theater starts at the stored level');
+      await press(page, 'ArrowDown', 16);
+      await expectLevels(page, plainLevels('0%'), 'the keys step down to silence');
+      assert.deepEqual(await updatesAsPageGoes(page), [], 'keys that end in silence save nothing');
+      await press(page, 'ArrowUp', 2);
+      assert.deepEqual(await updatesAsPageGoes(page), [level(0.1)], 'keys back out of silence save the new level');
+
+      await drag(page, [0.6, 0.3, 0]);
+      await expectLevels(page, plainLevels('0%'), 'the drag ends at the bottom');
+      assert.deepEqual(await updatesAsPageGoes(page), [], 'nor does a drag released at the bottom');
+      await drag(page, [0, 0.2, 0.4]);
+      assert.deepEqual(await updatesAsPageGoes(page), [level(0.4)], 'a drag up from the bottom saves where it ends');
+      await stored(page, 0.4);
+      assert.deepEqual(volumes, [0.1, 0.4]);
+
+      // Mute stays the host's: theater sets its level on a muted video and leaves it muted.
+      await exitTheater(page);
+      await page.evaluate(() => Object.assign(document.querySelector('video')!, { volume: 1, muted: true }));
+      await reenter();
+      assert.deepEqual(await audio(page), { volume: 40, muted: true }, 'a muted host stays muted');
+      // A host at volume 0 that is not muted gets the level.
+      await exitTheater(page);
+      await page.evaluate(() => Object.assign(document.querySelector('video')!, { volume: 0, muted: false }));
+      await reenter();
+      assert.deepEqual(await audio(page), { volume: 40, muted: false }, 'a host at 0 starts at the level');
+    });
+
+    it(`starts at 100% at most, keeps the session's own level for a replacement video, and takes the stored one at the next entry, in ${engine}`, { timeout: 60_000 }, async t => {
+      const context = await newContext(engine, t);
+      const local: Saved = { theaterVolume: 0.8 };
+      const sync: Saved = { keepControlsVisible: true, volumeBoostEnabled: true };
+      const volumes = await sharedStorage(context, local, { sync });
+      await serveFixtures(context);
+      const page = await openTab(context, TWO_URL);
+
+      await enterTheater(page);
+      await expectLevels(page, plainLevels('80%'), 'theater starts at the stored level');
+      await press(page, 'ArrowUp', 6);
+      await expectLevels(page, plainLevels('140%', 100), 'the keys step into boost');
+      await stored(page, 1);
+      assert.deepEqual(volumes, [1], 'a boosted level is saved as 100%');
+
+      // Another tab, boost on too, starts at 100%: a gain chosen for one video does not start the next one louder.
+      const other = await openTab(context, PLAIN_URL);
+      await enterTheater(other);
+      await expectLevels(other, plainLevels('100%'), 'the other tab starts at 100%, without boost');
+      // It chooses 50%: this tab, which has had the change, plays on at its own level, also on the video it switches to.
+      await press(other, 'ArrowDown', 10);
+      await stored(other, 0.5);
+      await page.bringToFront();
+      await page.keyboard.press('Shift+T');
+      await page.waitForFunction(() => document.getElementById('second')!.hasAttribute('data-theater-everywhere'));
+      await expectLevels(page, plainLevels('140%', 100), 'the replacement video plays at the session\'s level, not its own 30% or the other tab\'s');
+
+      await page.evaluate(() => (window as unknown as { chrome: typeof chrome }).chrome.storage.sync.set({ volumeBoostEnabled: false }));
+      await expectLevels(page, plainLevels('100%'), 'turning boost off brings the session to 100%');
+      await exitTheater(page);
+      await enterTheater(page);
+      await expectLevels(page, plainLevels('50%'), 'the next entry takes the stored level');
+      assert.deepEqual(volumes, [1, 0.5]);
     });
   }
 });
