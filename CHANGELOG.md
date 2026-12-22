@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-22
+
 ### Added
 
 - With Rich Theater Experience on, YouTube playlists, mixes, "Play all" and queues get a Playlist button beside Previous and Next (Shift+Q, customizable in Settings). It opens a list above the bar with each video's position, thumbnail, duration, title and channel and the playing one highlighted; choose one with the mouse or keyboard. A long list shows as much as YouTube has loaded, and YouTube's own lists (queue, Watch later, Liked videos, channel uploads) use the extension's language.
