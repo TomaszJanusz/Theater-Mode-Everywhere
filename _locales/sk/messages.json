@@ -92,7 +92,7 @@
     "message": "Hore"
   },
   "pictureAlignTopDescription": {
-    "message": "Obraz je hore, pod ním je čierny pás pre titulky. Najlepšie pre obrazovky 16:10 a 4:3."
+    "message": "Obraz sa posunie nahor a pod ním zostane čierny pás pre titulky. Najlepšie pre obrazovky 16:10 a 4:3."
   },
   "pictureAlignSubtitlesOnlyTitle": {
     "message": "Hore len s titulkami"

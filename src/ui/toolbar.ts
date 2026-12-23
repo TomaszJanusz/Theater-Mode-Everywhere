@@ -258,7 +258,7 @@ export function createToolbar(ctx: PlayerChromeContext, pictureGeometryChanged: 
     // The picture layout writes this class and the position together.
     const raised = root.classList.contains('theater-everywhere-picture-top');
     const video = element instanceof HTMLVideoElement ? element : null;
-    // The bar under the picture: the whole letterbox when raised, the lower half when too wide to raise.
+    // The bar under the picture: the whole letterbox when raised, the part a wide picture leaves below it.
     const band = raised ? pictureEdgeInsets({
       videoWidth: video?.videoWidth ?? 0,
       videoHeight: video?.videoHeight ?? 0,

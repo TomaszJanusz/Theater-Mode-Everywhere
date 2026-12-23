@@ -93,7 +93,7 @@
     "description": "Name of the picture layout that raises the video to the top of the screen, leaving a black band below for captions. A state label (options and on-video indicator), not an action."
   },
   "pictureAlignTopDescription": {
-    "message": "Picture sits at the top, with a black band below for subtitles. Best for 16:10 and 4:3 screens."
+    "message": "Picture moves up, leaving a black band below for subtitles. Best for 16:10 and 4:3 screens."
   },
   "pictureAlignSubtitlesOnlyTitle": {
     "message": "Raised only with subtitles"

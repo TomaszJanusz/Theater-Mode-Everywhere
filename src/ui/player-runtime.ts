@@ -128,6 +128,7 @@ import {
   resolveAccentColorPreset,
   horizontalLetterboxPx,
   objectPositionForPicture,
+  pictureTopShare,
   PICTURE_ALIGN_STORAGE_KEY,
   RAISE_ONLY_WITH_SUBTITLES_STORAGE_KEY,
   raisedCaptionBand,
@@ -1004,22 +1005,22 @@ function applyTheaterPictureLayout(): void {
 function measurePictureLayout(): () => void {
   const fit = ui().videoFit;
   const frame = currentPictureFrame();
-  const position = objectPositionForPicture(fit, ui().pictureAlign, frame, picturePositionOptions());
+  const root = document.documentElement;
+  const previous = root.style.getPropertyValue('--theater-object-position');
+  const options = { ...picturePositionOptions(), lastPosition: previous };
+  const position = objectPositionForPicture(fit, ui().pictureAlign, frame, options);
   const letterbox = horizontalLetterboxPx(frame);
-  // Raised captions sit in the bar under the picture, also under a picture too wide to raise.
-  const captionsInBand = raisedCaptionBand(fit, ui().pictureAlign, frame, picturePositionOptions()) > 0;
+  const captionsInBand = raisedCaptionBand(fit, ui().pictureAlign, frame, options) > 0;
   return () => {
-    const root = document.documentElement;
-    const previous = root.style.getPropertyValue('--theater-object-position');
     if (previous !== '' && previous !== position && !isMotionReduced()) beginPictureMove();
     root.classList.toggle('theater-everywhere-picture-top', captionsInBand);
     document.documentElement.style.setProperty('--theater-object-fit', fit);
     document.documentElement.style.setProperty('--theater-object-position', position);
     root.style.setProperty('--theater-letterbox', `${Math.round(letterbox)}px`);
-    // Raised playback puts the whole letterbox below the picture. Other fits
-    // and unavailable media dimensions use the playback viewport's center.
-    const pictureHeight = frame.viewportHeight - (position === 'center top' ? letterbox : 0);
-    root.style.setProperty('--theater-hud-center-y', `${pictureHeight / 2}px`);
+    // The picture's middle: Raised moves it up by its share of the letterbox. Other fits
+    // and unknown media sizes give the playback viewport's center.
+    const centerY = (frame.viewportHeight - letterbox) / 2 + letterbox * pictureTopShare(position);
+    root.style.setProperty('--theater-hud-center-y', `${centerY}px`);
     if (session.element) {
       session.element.style.setProperty('object-fit', fit, 'important');
       session.element.style.setProperty('--theater-object-fit', fit);
@@ -2481,6 +2482,8 @@ function keepTheaterVideoBound(video: HTMLVideoElement): void {
   bindingScope.listen(document, 'resize', (event: Event) => {
     if (event.target === session.element) schedulePictureLayout();
   }, true);
+  // Media events are not composed: a video in a shadow root reports its new size only to itself.
+  bindingScope.listen(video, 'resize', schedulePictureLayout);
   bindingScope.listen(document, 'fullscreenchange', schedulePictureLayout);
 
   // The host starts replacing its page; the pin waits for the frame, which still precedes its paint.
@@ -2786,6 +2789,7 @@ function exitTheaterMode(
   unmountTheaterStage();
   unmountProviderStages();
   document.documentElement.style.removeProperty('--theater-letterbox');
+  document.documentElement.style.removeProperty('--theater-object-position');
   document.documentElement.style.removeProperty('--theater-hud-center-y');
   clearCaptionStyle(document.documentElement);
 

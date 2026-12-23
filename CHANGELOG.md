@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- In the Raised layout, video wider than 16:9 (such as 2.35:1 films) now stays centered instead of sitting at the top above a tall black bar. Its captions still go in the bar under the picture, close to it, when that bar fits a line. 16:9, 1.85:1 and taller video is raised as before, and the layout follows when the picture size changes during playback, such as after an ad.
+- In the Raised layout, video wider than about 2:1 (such as 2.35:1 films) no longer sits at the top above a tall black bar when the letterbox is large: it rises only until two subtitle lines fit below it, so it stays near the middle of the screen. With a small letterbox it is raised as before, and 16:9, 1.85:1 and taller video is unchanged. On some sites, the layout also now follows a change of picture size during playback.
 
 ## [2.2.0] - 2026-12-22
 
