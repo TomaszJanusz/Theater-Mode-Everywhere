@@ -95,7 +95,7 @@ describe('picture align', () => {
     assert.equal(raisedCaptionBand('cover', 'top', scope), 0);
   });
 
-  it('gives a wide picture the whole bar when the letterbox is short, without a jump at the cut-off', () => {
+  it('gives a wide picture the whole bar when the letterbox is short, and in a 16:9 window does not jump at the cut-off', () => {
     // 2.35:1 in windows whose letterbox holds fewer than two rows: raised as before, the bar all below.
     for (const frame of [frameOf(2350, 1000, 1366, 657), frameOf(2350, 1000, 1536, 730)]) {
       assert.equal(objectPositionForPicture('contain', 'top', frame), 'center top');
@@ -117,12 +117,18 @@ describe('picture align', () => {
     }
   });
 
-  it('keeps the last measured position while the next video has no size yet', () => {
-    const between = frameOf(0, 0, 1280, 720);
-    assert.equal(objectPositionForPicture('contain', 'top', between, { lastPosition: 'center 45.2%' }), 'center 45.2%');
-    assert.equal(objectPositionForPicture('contain', 'top', between, { lastPosition: '' }), 'center top');
-    assert.equal(objectPositionForPicture('contain', 'center', between, { lastPosition: 'center top' }), 'center center');
-    assert.equal(objectPositionForPicture('contain', 'top', frameOf(1920, 1080, 1920, 1200), { lastPosition: 'center center' }), 'center top');
+  it('leaves room for two rows at the chosen subtitle size', () => {
+    const scope = frameOf(854, 364, 1280, 720);
+    const letterbox = horizontalLetterboxPx(scope);
+    for (const captionScale of [0.5, 1, 1.5, 2, 3, 4]) {
+      // Two rows of the scaled 37.8px line, their 12px padding and the 8px edge gap; never more than the letterbox.
+      const rows = 2 * 37.8 * captionScale + 20;
+      const band = raisedCaptionBand('contain', 'top', scope, { captionScale });
+      assert.ok(band >= Math.min(letterbox, rows) - 0.2, `${captionScale}: ${band}px for ${rows}px of rows`);
+    }
+    assert.equal(objectPositionForPicture('contain', 'top', scope, { captionScale: 2 }), 'center 1.8%');
+    assert.equal(objectPositionForPicture('contain', 'top', scope, { captionScale: 3 }), 'center top');
+    assert.equal(objectPositionForPicture('contain', 'top', scope, { captionScale: 0.5 }), 'center center');
   });
 
   it('reads the share of the letterbox above the picture from a position', () => {

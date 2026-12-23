@@ -8,6 +8,8 @@ import { bootPlayer, enterTheater } from '../test-utils/player-boot';
 import { testEngines } from '../test-utils/test-engines';
 import { canvasVideoFixture, serveFixture } from '../test-utils/video-fixtures';
 
+import { objectPositionForPicture } from './appearance';
+
 const browsers = sharedEngineBrowsers();
 const LIGHT_FIXTURE = canvasVideoFixture({ title: 'Raised wide picture' });
 /** Each fixture names its video, so page callbacks reach it in the light DOM or a shadow root alike. */
@@ -53,11 +55,17 @@ function waitForLayout(page: Page, position: string, captionsInBand: boolean): P
   }, [position, captionsInBand] as const);
 }
 
+/** The position the layout rule gives a 2:1 picture in the 1280x800 window at a subtitle size. */
+const wide = (captionScale: number) => objectPositionForPicture('contain', 'top',
+  { videoWidth: 1280, videoHeight: 640, viewportWidth: 1280, viewportHeight: 800 }, { captionScale });
+
 describe('Raised layout with a picture wider than 16:9', () => {
   for (const engine of testEngines()) {
     for (const [placement, fixture] of Object.entries(FIXTURES)) {
-      it(`centers a wide picture, raises 16:9 again after the switch, and restores on exit (${placement}, ${engine})`, { timeout: 60_000 }, async t => {
-        const page = await (await browsers[engine].newContext(t, { viewport: { width: 1280, height: 900 } })).newPage();
+      it(`follows size, subtitle size and layout changes of a wide picture, and restores on exit (${placement}, ${engine})`, { timeout: 60_000 }, async t => {
+        // The 2:1 picture leaves 160px: more than two rows need at 100%, less than at 200%.
+        assert.match(wide(1), /^center \d+(\.\d)?%$/);
+        const page = await (await browsers[engine].newContext(t, { viewport: { width: 1280, height: 800 } })).newPage();
         await serveFixture(page, fixture, 'http://raised-wide.test/');
         await bootPlayer(page, { settings: { pictureAlign: 'top', raiseOnlyWithSubtitles: false, videoFitMode: 'contain' } });
         await page.waitForFunction(() => {
@@ -66,14 +74,23 @@ describe('Raised layout with a picture wider than 16:9', () => {
         });
         await enterTheater(page);
         await waitForLayout(page, 'center top', true);
-        // A 2.35:1 programme after a 16:9 one, as after an ad or a format switch: same element, new size.
-        await setPictureSize(page, 1280, 544);
-        await waitForLayout(page, 'center center', true);
+        // A 2:1 programme after a 16:9 one, as after an ad or a format switch: same element, new size.
+        await setPictureSize(page, 1280, 640);
+        await waitForLayout(page, wide(1), true);
         await setPictureSize(page, 1280, 720);
         await waitForLayout(page, 'center top', true);
-        await setPictureSize(page, 1280, 544);
-        await waitForLayout(page, 'center center', true);
-        // Between sources the video has no size; the picture keeps its place instead of sliding up and back.
+        await setPictureSize(page, 1280, 640);
+        await waitForLayout(page, wide(1), true);
+        // Larger subtitles need more room below: 150% lifts the picture further, 200% to the top.
+        await page.keyboard.press('+');
+        await waitForLayout(page, wide(1.5), true);
+        await page.keyboard.press('+');
+        await waitForLayout(page, 'center top', true);
+        await page.keyboard.press('-');
+        await page.keyboard.press('-');
+        await waitForLayout(page, wide(1), true);
+        // Between sources the video has no size: the picture keeps its place instead of sliding up and back,
+        // and a layout switch still applies at once.
         const positionsBetweenSources = await page.evaluate(async () => {
           const video = (window as unknown as FixtureWindow).fixtureVideo;
           const seen: string[] = [];
@@ -83,22 +100,31 @@ describe('Raised layout with a picture wider than 16:9', () => {
           const emptied = new Promise(resolve => video.addEventListener('emptied', resolve, { once: true }));
           video.srcObject = null;
           await emptied;
-          // The layout answers `emptied` in the next frame; two frames cover its read and write.
+          // The layout answers `emptied` in the next frame; three frames cover its read and write.
           for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
-          video.srcObject = stream;
-          await video.play();
           observer.disconnect();
+          (window as unknown as { heldStream: MediaProvider | null }).heldStream = stream;
           return seen;
         });
         assert.ok(!positionsBetweenSources.includes('center top'), JSON.stringify(positionsBetweenSources));
-        await waitForLayout(page, 'center center', true);
+        await page.keyboard.press('Shift+L');
+        await waitForLayout(page, 'center center', false);
+        await page.keyboard.press('Shift+L');
+        await waitForLayout(page, wide(1), true);
+        await page.evaluate(async () => {
+          const video = (window as unknown as FixtureWindow).fixtureVideo;
+          video.srcObject = (window as unknown as { heldStream: MediaProvider | null }).heldStream;
+          await video.play();
+        });
+        await waitForLayout(page, wide(1), true);
         await page.locator('.close-btn').dispatchEvent('click');
         await page.waitForFunction(() => !document.documentElement.classList.contains('theater-everywhere-html-active'));
         const restored = await page.evaluate(() => ({
           position: (window as unknown as FixtureWindow).fixtureVideo.style.getPropertyValue('object-position'),
+          rootPosition: document.documentElement.style.getPropertyValue('--theater-object-position'),
           band: document.documentElement.classList.contains('theater-everywhere-picture-top')
         }));
-        assert.deepEqual(restored, { position: '', band: false });
+        assert.deepEqual(restored, { position: '', rootPosition: '', band: false });
       });
     }
   }

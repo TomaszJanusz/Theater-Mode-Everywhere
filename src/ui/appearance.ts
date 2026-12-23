@@ -51,8 +51,8 @@ export function stepPictureAlign(align: PictureAlign, direction: 1 | -1): Pictur
 export type PicturePositionOptions = {
   raiseOnlyWithSubtitles?: boolean;
   subtitlesOn?: boolean;
-  /** The position written for the last measured video, kept while the next one has no size yet. */
-  lastPosition?: string;
+  /** The subtitle size setting: Raised leaves room for two rows of this size under a wide picture. */
+  captionScale?: number;
 };
 
 /** Raised stays the saved choice. This only decides where the picture sits right now. */
@@ -112,14 +112,15 @@ export const RAISED_MAX_ASPECT = 1.95;
 
 /**
  * Share of the letterbox Raised leaves above the picture. Up to RAISED_MAX_ASPECT the picture sits at the top.
- * A wider one (2:1, 2.35:1, 2.39:1) rises only until two caption rows fit below it, so a tall letterbox
- * stays split around the picture, and a short one still gives captions the whole bar.
+ * A wider one (2:1, 2.35:1, 2.39:1) rises only until two caption rows of the chosen size fit below it, so a
+ * tall letterbox stays split around the picture, and a short one still gives captions the whole bar.
  */
-export function raisedTopShare(frame: PictureFrame): number {
+export function raisedTopShare(frame: PictureFrame, captionScale = 1): number {
   const { videoWidth, videoHeight } = frame;
   const letterbox = horizontalLetterboxPx(frame);
   if (letterbox <= 0 || videoWidth / videoHeight <= RAISED_MAX_ASPECT) return 0;
-  const below = Math.min(letterbox, Math.max(letterbox / 2, raisedCaptionBandMin(2 * CAPTION_DEFAULT_LINE_HEIGHT)));
+  const rows = raisedCaptionBandMin(2 * CAPTION_DEFAULT_LINE_HEIGHT * captionScale);
+  const below = Math.min(letterbox, Math.max(letterbox / 2, rows));
   return 1 - below / letterbox;
 }
 
@@ -153,8 +154,7 @@ export function raisedCaptionBand(
 
 /**
  * Letterbox alignment inside a full-viewport video box. Fill, stretch and a window without a bottom bar
- * stay centered. While the video's size is unknown (between sources), Raised keeps `lastPosition`, or the
- * top before the first measurement.
+ * stay centered. Unknown sizes keep the stored Raised choice until measured.
  */
 export function objectPositionForPicture(
   fit: VideoFitMode,
@@ -169,9 +169,8 @@ export function objectPositionForPicture(
   );
   if (fit !== 'contain' || effective !== 'top') return 'center center';
   if (!frame) return 'center top';
-  if (!(frame.videoWidth > 0 && frame.videoHeight > 0)) return options?.lastPosition || 'center top';
   if (!pictureHasLetterbox(frame)) return 'center center';
-  const share = raisedTopShare(frame);
+  const share = raisedTopShare(frame, options?.captionScale);
   if (share >= 0.5) return 'center center';
   return share > 0 ? `center ${Math.round(share * 1000) / 10}%` : 'center top';
 }
