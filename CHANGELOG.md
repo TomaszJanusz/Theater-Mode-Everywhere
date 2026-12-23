@@ -9,8 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- In the Raised layout, video wider than about 2:1 (such as 2.35:1 films) no longer goes to the top above a tall black bar. It moves up only until two subtitle lines at your chosen size fit below it, and the rest of the black space stays above the picture. With a small letterbox it is raised as before; 16:9, 1.85:1 and taller video is unchanged.
-- On sites whose player keeps the video inside its own page component, theater mode now updates the picture's position when the video's size changes during playback, for example when an ad starts.
+- In the Raised layout, video wider than about 2:1 (such as 2.35:1 films) no longer goes to the top above a tall black bar. It moves up at most until two subtitle lines at your chosen size fit below it, so a tall letterbox stays split evenly around the picture. When two lines don't fit (large subtitles in a small window), it is raised fully as before. 16:9, 1.85:1 and taller video is unchanged.
 
 ## [2.2.0] - 2026-12-22
 

@@ -95,7 +95,7 @@ describe('picture align', () => {
     assert.equal(raisedCaptionBand('cover', 'top', scope), 0);
   });
 
-  it('gives a wide picture the whole bar when the letterbox is short, and in a 16:9 window does not jump at the cut-off', () => {
+  it('gives a wide picture the whole bar when the letterbox is short, so the cut-off has no jump while its letterbox is under two rows', () => {
     // 2.35:1 in windows whose letterbox holds fewer than two rows: raised as before, the bar all below.
     for (const frame of [frameOf(2350, 1000, 1366, 657), frameOf(2350, 1000, 1536, 730)]) {
       assert.equal(objectPositionForPicture('contain', 'top', frame), 'center top');

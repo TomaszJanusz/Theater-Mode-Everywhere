@@ -127,5 +127,45 @@ describe('Raised layout with a picture wider than 16:9', () => {
         assert.deepEqual(restored, { position: '', rootPosition: '', band: false });
       });
     }
+
+    it(`does not carry a measured size into a later session or to a replacement video (${engine})`, { timeout: 60_000 }, async t => {
+      const page = await (await browsers[engine].newContext(t, { viewport: { width: 1280, height: 800 } })).newPage();
+      await serveFixture(page, FIXTURES['light DOM'], 'http://raised-wide.test/');
+      // The theater toggle ignores presses for 200 ms; run that latch on the fake clock.
+      await page.clock.install();
+      await bootPlayer(page, { settings: { pictureAlign: 'top', raiseOnlyWithSubtitles: false, videoFitMode: 'contain' } });
+      await page.waitForFunction(() => (window as unknown as FixtureWindow).fixtureVideo.videoWidth === 1280);
+      await enterTheater(page);
+      await setPictureSize(page, 1280, 640);
+      await waitForLayout(page, wide(1), true);
+      // A new session on the same element, before its next source has a size, starts from the stored choice.
+      await page.keyboard.press('Escape');
+      await page.clock.runFor(300);
+      await page.evaluate(async () => {
+        const video = (window as unknown as FixtureWindow).fixtureVideo;
+        (window as unknown as { heldStream: MediaProvider | null }).heldStream = video.srcObject;
+        const emptied = new Promise(resolve => video.addEventListener('emptied', resolve, { once: true }));
+        video.srcObject = null;
+        await emptied;
+      });
+      await enterTheater(page);
+      await waitForLayout(page, 'center top', false);
+      await page.evaluate(async () => {
+        const video = (window as unknown as FixtureWindow).fixtureVideo;
+        video.srcObject = (window as unknown as { heldStream: MediaProvider | null }).heldStream;
+        await video.play();
+      });
+      await waitForLayout(page, wide(1), true);
+      // The host swaps in another, still empty video: it gets no size from the one it replaces.
+      await page.evaluate(() => {
+        const spare = document.createElement('video');
+        spare.id = 'spare';
+        spare.muted = true;
+        document.body.append(spare);
+        (window as unknown as FixtureWindow).fixtureVideo.remove();
+        (window as unknown as FixtureWindow).fixtureVideo = spare;
+      });
+      await waitForLayout(page, 'center top', false);
+    });
   }
 });
