@@ -58,7 +58,6 @@ export function installMainWorldRuntime(): void {
   if (isChatDocument(window.location.href)) return;
   // First, before the harvest wraps fetch: the loader keeps the page's original.
   const echoLoader = createEchoLoader(receiveAudioAssets());
-  const FETCH_WRAPPED = Symbol.for('theater-everywhere.wrapped-fetch');
   // Capture the capability operations before host code can replace the prototypes.
   const postPortMessage: (port: MessagePort, message: WorldEnvelope) => void = Function.prototype.call.bind(MessagePort.prototype.postMessage);
   const closePort: (port: MessagePort) => void = Function.prototype.call.bind(MessagePort.prototype.close);
@@ -138,9 +137,7 @@ export function installMainWorldRuntime(): void {
   }
 
   function wrapFetch(fn: typeof fetch): typeof fetch {
-    const tagged = fn as typeof fetch & { [FETCH_WRAPPED]?: boolean };
-    if (tagged[FETCH_WRAPPED]) return fn;
-    const wrapped = function(this: Window, input: RequestInfo | URL): Promise<Response> {
+    return function(this: Window, input: RequestInfo | URL): Promise<Response> {
       let url = '';
       try { url = requestUrl(input); } catch (error) { noteWrapperFailure('fetch-input', error); }
       return Promise.resolve(fn.apply(this, arguments as unknown as [RequestInfo | URL, RequestInit?])).then((response) => {
@@ -166,9 +163,7 @@ export function installMainWorldRuntime(): void {
         }
         return response;
       });
-    } as typeof fetch & { [FETCH_WRAPPED]?: boolean };
-    wrapped[FETCH_WRAPPED] = true;
-    return wrapped;
+    };
   }
 
   const harvestHost = shouldPatchMainWorld(window.location.hostname) || harvests.length > 0;
@@ -211,22 +206,10 @@ export function installMainWorldRuntime(): void {
 
     // A registered provider whose host replaces fetch with its own transport vetoes the wrapper
     // (`wrapFetch: false`); Response JSON/text observers and XHR still harvest.
+    // A plain value, never an accessor: YouTube locks the property with a descriptor that has no `value`, which turns
+    // an accessor into `undefined`, and a setter that wraps again never reads back what a page or extension assigned.
     if (wrapsFetch(harvests)) {
-      let currentFetch = wrapFetch(window.fetch.bind(window));
-      try {
-        Object.defineProperty(window, 'fetch', {
-          configurable: true,
-          enumerable: true,
-          get() {
-            return currentFetch;
-          },
-          set(next: typeof fetch) {
-            currentFetch = typeof next === 'function' ? wrapFetch(next) : next;
-          }
-        });
-      } catch {
-        window.fetch = currentFetch;
-      }
+      try { window.fetch = wrapFetch(window.fetch); } catch { /* Locked before startup: the observers below remain. */ }
     }
 
     installXhrHarvest(XMLHttpRequest.prototype, (xhr, url) => {

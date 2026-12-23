@@ -33,8 +33,10 @@ async function setup(page: Page, pageUrl: string): Promise<void> {
     window.counts = {clone:0, consumed:0, stringify:0, decode:0, includes:0, parse:0};
     window.resetCounts = () => Object.keys(window.counts).forEach(key => window.counts[key] = 0);
     const clones = new WeakSet();
-    window.originalFetch = window.fetch;
     window.nativeFetch = window.fetch.bind(window);
+    // The host's transport, there before startup: the runtime wraps window.fetch once, so tests switch hostFetch.
+    window.hostFetch = window.nativeFetch;
+    window.originalFetch = window.fetch = function() { return window.hostFetch.apply(this, arguments); };
     const clone = Response.prototype.clone;
     Response.prototype.clone = function() { window.counts.clone++; const result = clone.call(this); clones.add(result); if(result.body) { const getReader = result.body.getReader.bind(result.body); result.body.getReader = function() { window.counts.consumed++; return getReader(); }; } return result; };
     for (const method of ['text','json','arrayBuffer']) {
@@ -118,7 +120,7 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
     const redirect = 'https://www.youtube.com/redirect';
     // Simulate a transport-supplied redirected Response. Playwright routes do
     // not intercept follow-up URLs of a fulfilled 302; no real host is used.
-    await page.evaluate(({ body, finalUrl }) => window.eval(`window.fetch = function() { const response = new Response(${JSON.stringify(body)}); Object.defineProperty(response, 'url', {value:${JSON.stringify(finalUrl)}}); Object.defineProperty(response, 'redirected', {value:true}); return Promise.resolve(response); };`), { body: captions, finalUrl: timedtext });
+    await page.evaluate(({ body, finalUrl }) => window.eval(`window.hostFetch = function() { const response = new Response(${JSON.stringify(body)}); Object.defineProperty(response, 'url', {value:${JSON.stringify(finalUrl)}}); Object.defineProperty(response, 'redirected', {value:true}); return Promise.resolve(response); };`), { body: captions, finalUrl: timedtext });
     await reset(page);
     const streamed = await page.evaluate(async url => {
       const response = await fetch(url); const reader = response.body!.getReader(); const decoder = new TextDecoder(); let body = '';
@@ -127,7 +129,7 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
     }, redirect);
     assert.deepEqual(streamed, { body: captions, redirected: true });
     assert.equal((await counts(page)).clone, 1);
-    await page.evaluate('window.fetch = window.nativeFetch');
+    await page.evaluate('window.hostFetch = window.nativeFetch');
     const failed = 'https://www.youtube.com/api/timedtext?v=abc&lang=fr';
     await respond(page, failed, 'failed', 'text/plain', 500);
     await reset(page);
@@ -135,14 +137,14 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
     assert.equal((await counts(page)).clone, 0);
     await page.route('https://www.youtube.com/network-error', route => route.abort());
     assert.equal(await page.evaluate(async () => { try { await fetch('/network-error'); return false; } catch { return true; } }), true);
-    await page.evaluate(`window.fetch = function() { throw new Error('sync-host-error'); };`);
+    await page.evaluate(`window.hostFetch = function() { throw new Error('sync-host-error'); };`);
     assert.equal(await page.evaluate(`(() => {try {fetch('test');} catch(error) {return error.message;}})()`), 'sync-host-error');
-    await page.evaluate(`window.fetch = function() { return Promise.resolve(new Response('replacement')); };`);
+    await page.evaluate(`window.hostFetch = function() { return Promise.resolve(new Response('replacement')); };`);
     await reset(page);
     assert.equal(await page.evaluate(async () => (await (await fetch('/unrelated')).text())), 'replacement');
     assert.equal((await counts(page)).clone, 0);
     assert.equal((await counts(page)).includes, 0, 'known request URL rejects a URL-less replacement response');
-    await page.evaluate('window.fetch = window.nativeFetch');
+    await page.evaluate('window.hostFetch = window.nativeFetch');
     await respond(page, unrelated, '{invalid JSON');
     assert.equal(await page.evaluate(async url => {
       try { await (await fetch(url)).json(); return false; } catch (error) { return error instanceof SyntaxError; }
@@ -153,7 +155,7 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
     }, unrelated), true);
     await page.evaluate(`(() => {
       window.forwarded = null;
-      window.fetch = function(input, init) { window.forwarded = {input, init, receiver:this}; return Promise.resolve(new Response('arguments')); };
+      window.hostFetch = function(input, init) { window.forwarded = {input, init, receiver:this}; return Promise.resolve(new Response('arguments')); };
     })()`);
     assert.equal(await page.evaluate(async () => {
       const request = new Request('https://www.youtube.com/unrelated', { method: 'POST', body: 'host-body' });
@@ -340,7 +342,7 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
           produced += chunk; c.enqueue(new Uint8Array(chunk).fill(65));
         }}, {highWaterMark:0}), {headers:{'content-length':'1','content-type':'application/octet-stream'}});
         Object.defineProperty(response, 'url', {value:${JSON.stringify(endpoint)}});
-        window.fetch = () => Promise.resolve(response);
+        window.hostFetch = () => Promise.resolve(response);
         window.hostResponse = fetch(${JSON.stringify(endpoint)});
       })()`), sample);
       await page.waitForFunction('window.cancelledClones === 1');
@@ -372,19 +374,19 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
       const bif = 'https://cdn.dssott.com/thumbnails/movie.bif';
       const text = ${JSON.stringify('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello')};
       const response = (body, url, init) => { const result = new Response(body, init); Object.defineProperty(result, 'url', {value:url}); return result; };
-      window.fetch = () => Promise.resolve(response(text, caption));
+      window.hostFetch = () => Promise.resolve(response(text, caption));
       const valid = await request(caption);
-      window.fetch = () => Promise.resolve(response(new ReadableStream({
+      window.hostFetch = () => Promise.resolve(response(new ReadableStream({
         pull(c) { c.enqueue(new Uint8Array(${MAX_CAPTION_BYTES} + 1)); }, cancel() {cancelled++;}
       }, {highWaterMark:0}), caption, {headers:{'content-length':'1'}}));
       const oversized = await request(caption);
       const bifSize = ${MAX_CAPTION_BYTES} + 1;
-      window.fetch = () => Promise.resolve(response(new Uint8Array(bifSize), bif));
+      window.hostFetch = () => Promise.resolve(response(new Uint8Array(bifSize), bif));
       const binary = await request(bif);
       const binarySize = (await (await window.nativeFetch(binary.body)).arrayBuffer()).byteLength;
       URL.revokeObjectURL(binary.body);
       let headers;
-      window.fetch = () => new Promise(resolve => {headers = resolve;});
+      window.hostFetch = () => new Promise(resolve => {headers = resolve;});
       const stale = request(caption);
       history.pushState(null, '', '/play/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
       headers(response(new ReadableStream({cancel() {cancelled++;}}), caption));

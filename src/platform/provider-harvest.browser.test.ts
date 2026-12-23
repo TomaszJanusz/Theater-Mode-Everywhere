@@ -76,6 +76,51 @@ for (const engine of testEngines()) describe(`${engine} registered MAIN harvest`
     assert.equal(await wrapped(false), false, 'wrapFetch: false keeps the host transport untouched');
   });
 
+  const readCached = (page: Page): Promise<unknown> => page.waitForFunction(url => (window as unknown as { ShippedMain: { readCachedTimedtextBody(url: string): string | null } }).ShippedMain.readCachedTimedtextBody(url) !== null, TIMEDTEXT);
+  // The inline script YouTube serves some viewers. Without a `value`, this turns an accessor into `undefined`.
+  const LOCK_FETCH = "Object.defineProperty(window, 'fetch', { writable: false, configurable: false });";
+
+  it('keeps fetch working and harvested after the page locks window.fetch', async t => {
+    const page = await open(t, engine);
+    await page.addScriptTag({ content: `${shipped}\n${LOCK_FETCH}` });
+    assert.equal(await page.evaluate('typeof window.fetch'), 'function');
+    // Bytes, not text() or json(): only the fetch wrapper's clone can fill the caption cache.
+    assert.equal(await page.evaluate(async url => new TextDecoder().decode(await (await fetch(url)).arrayBuffer()), TIMEDTEXT), BODY);
+    await readCached(page);
+  });
+
+  it('starts over a fetch that was locked first and still harvests what the page reads', async t => {
+    const page = await open(t, engine);
+    await page.addScriptTag({ content: `window.__native = window.fetch; ${LOCK_FETCH}` });
+    // Strict, like the built bundle: assigning a locked property throws, which must not stop the runtime.
+    await page.addScriptTag({ content: `'use strict';\n${shipped}` });
+    assert.equal(await page.evaluate('window.fetch === window.__native'), true);
+    assert.equal(await page.evaluate(async url => (await fetch(url)).text(), TIMEDTEXT), BODY);
+    await readCached(page);
+  });
+
+  it('leaves a replaced fetch as assigned, so a script that restores its own hook settles', async t => {
+    const page = await open(t, engine);
+    await page.addScriptTag({ content: shipped });
+    const guarded = await page.evaluate(`(async () => {
+      let hook, installs = 0;
+      const restore = () => {
+        // Bounded: a fetch that never reads back as assigned would nest hooks forever.
+        while (window.fetch !== hook && installs < 20) {
+          const previous = window.fetch;
+          hook = function() { return previous.apply(this, arguments); };
+          window.fetch = hook;
+          installs++;
+        }
+      };
+      restore();
+      for (let turn = 0; turn < 5; turn++) { await Promise.resolve(); restore(); }
+      return { installs, body: new TextDecoder().decode(await (await fetch(${JSON.stringify(TIMEDTEXT)})).arrayBuffer()) };
+    })()`);
+    assert.deepEqual(guarded, { installs: 1, body: BODY });
+    await readCached(page);
+  });
+
   // Each case holds one Blob body until `during` has run, then lets it complete; the read began in the visit before.
   const blobHarvest = (navigationApi: boolean) => `(async () => {
     HarvestVeto.exposeFixtureRuntime('main');
