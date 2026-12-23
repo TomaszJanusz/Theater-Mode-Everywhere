@@ -531,8 +531,9 @@ export function installTwitchMain(): void {
 
 /**
  * GraphQL metadata from the host's own requests, and the storyboard URL its player loads (only the URL is kept).
- * Twitch replaces fetch with its own transport, and wrapping that replacement freezes native VOD replay after
- * seeking, even outside theater mode, so the fetch wrapper stays off; Response and XHR observers still harvest.
+ * Twitch replaces fetch with its own transport. Wrapping that replacement froze native VOD replay after seeking, even
+ * outside theater mode. The core now wraps only the fetch present at startup, but a wrapper beneath Twitch's transport
+ * is untested, so it stays off here; Response and XHR observers still harvest.
  */
 export const twitchNetworkHarvest: ProviderHarvest = {
   qualify(url) {

@@ -262,8 +262,8 @@ export type ProviderHarvest = {
   binaryTargets?: readonly string[];
   binary?(target: string, url: string, bytes: ArrayBuffer): void;
   /**
-   * False on hosts that replace fetch with their own transport, where a wrapper breaks playback (Twitch's VOD
-   * seeking): Response and XHR observers still harvest. Any registered provider can veto the wrapper this way.
+   * False keeps the core's startup wrapper off a host whose fetch must stay untouched (Twitch, see its harvest):
+   * Response and XHR observers still harvest. Any registered provider can veto the wrapper this way.
    */
   wrapFetch?: boolean;
 };
