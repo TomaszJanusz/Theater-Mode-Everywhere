@@ -110,7 +110,9 @@ describe('caption dock frame and cached geometry lifecycle', { skip: skipUnlessE
       overlay.style.height = '50px';
       text.style.lineHeight = '38px';
       controls.style.opacity = '0';
+      // The picture layout writes the class together with the position it chose.
       document.documentElement.classList.add('theater-everywhere-picture-top');
+      document.documentElement.style.setProperty('--theater-object-position', 'center top');
       await flush();
       await flush();
       const narrowBottom = document.documentElement.style.getPropertyValue('--theater-caption-bottom');
@@ -199,5 +201,44 @@ describe('caption dock frame and cached geometry lifecycle', { skip: skipUnlessE
     assert.equal(report.nativeBeforePaint, report.afterNativeFrame);
     assert.equal(report.afterExit, 0);
     assert.equal(report.queuedAfterExit, 0);
+  });
+
+  it('keeps Raised captions in the bar under a picture too wide to raise', async t => {
+    const page = await (await shared.newContext(t, { viewport: { width: 900, height: 600 } })).newPage();
+    await page.setContent(`<video style="position:fixed;left:0;top:0;width:900px;height:600px"></video>
+      <div class="theater-controls-wrapper" style="width:800px;height:60px;opacity:0"></div>
+      <div class="theater-caption-overlay visible" style="width:500px;height:50px">
+        <span class="theater-caption-overlay-text" style="line-height:38px">Caption</span>
+      </div>`);
+    await page.addScriptTag({ content: 'window.__name = (fn) => fn;' });
+    await page.addScriptTag({ content: bundle });
+    const report = await page.evaluate(() => {
+      const api = (window as unknown as { DockTest: {
+        PlayerSession: new () => { rebind(element: HTMLElement): void; activate(): void };
+        createToolbar(ctx: unknown): { updateCaptionDock(immediate?: boolean): void };
+      } }).DockTest;
+      const video = document.querySelector('video')!;
+      // 2.4:1 in a 3:2 box: a 375px picture, centered between two 112.5px bars.
+      Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 800 } });
+      const controls = document.querySelector('.theater-controls-wrapper') as HTMLElement & { _mediaFeatures: unknown };
+      controls._mediaFeatures = { setCaptionLineLimit: () => false, readHostCaptionLayout: () => null };
+      const session = new api.PlayerSession();
+      session.rebind(video);
+      session.activate();
+      const root = document.documentElement;
+      root.classList.add('theater-everywhere-picture-top');
+      root.style.setProperty('--theater-object-position', 'center center');
+      api.createToolbar({
+        session,
+        queryPlayerUi: (selector: string) => document.querySelector(selector),
+        queryPlayerUiAll: (selector: string) => [...document.querySelectorAll(selector)]
+      }).updateCaptionDock(true);
+      const caption = document.querySelector('.theater-caption-overlay')!.getBoundingClientRect();
+      return { bottom: root.style.getPropertyValue('--theater-caption-bottom'), captionHeight: caption.height };
+    });
+    const pictureBottom = 112.5 + 375;
+    const captionTop = 600 - Number.parseFloat(report.bottom) - report.captionHeight;
+    assert.equal(report.bottom, '31px');
+    assert.ok(captionTop >= pictureBottom, `caption top ${captionTop}px overlaps the picture ending at ${pictureBottom}px`);
   });
 });

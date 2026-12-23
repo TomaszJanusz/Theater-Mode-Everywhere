@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { raisedCaptionRestBottom } from '../media-features/caption-dock';
-import { DEFAULT_PICTURE_ALIGN, DEFAULT_RAISE_ONLY_WITH_SUBTITLES, effectivePictureAlign, horizontalLetterboxPx, objectPositionForPicture, pictureEdgeInsets, pictureHasLetterbox, raisedCaptionsUseBand, resolvePictureAlign, resolveRaiseOnlyWithSubtitles, stepPictureAlign, type PictureFrame } from './appearance';
+import { DEFAULT_PICTURE_ALIGN, DEFAULT_RAISE_ONLY_WITH_SUBTITLES, effectivePictureAlign, horizontalLetterboxPx, objectPositionForPicture, pictureEdgeInsets, pictureFitsRaised, pictureHasLetterbox, raisedCaptionBand, resolvePictureAlign, resolveRaiseOnlyWithSubtitles, stepPictureAlign, type PictureFrame } from './appearance';
 
 const widescreen: PictureFrame = { videoWidth: 1920, videoHeight: 1080, viewportWidth: 1920, viewportHeight: 1200 };
 const matched: PictureFrame = { videoWidth: 1920, videoHeight: 1080, viewportWidth: 1920, viewportHeight: 1080 };
@@ -61,14 +61,42 @@ describe('picture align', () => {
     };
     assert.equal(objectPositionForPicture('contain', 'top', unknown), 'center top');
     assert.equal(horizontalLetterboxPx(unknown), 0);
-    assert.equal(raisedCaptionsUseBand('center top', horizontalLetterboxPx(unknown)), false);
-    assert.equal(raisedCaptionsUseBand('center top', horizontalLetterboxPx(widescreen)), true);
-    assert.equal(raisedCaptionsUseBand('center center', horizontalLetterboxPx(widescreen)), false);
+    assert.equal(raisedCaptionBand('contain', 'top', unknown), 0);
+    assert.equal(raisedCaptionBand('contain', 'top', widescreen), 120);
+    assert.equal(raisedCaptionBand('contain', 'center', widescreen), 0);
     const sliver: PictureFrame = { videoWidth: 1920, videoHeight: 1080, viewportWidth: 1920, viewportHeight: 1082 };
     assert.equal(horizontalLetterboxPx(sliver), 2);
     assert.equal(pictureHasLetterbox(sliver), false);
     assert.equal(objectPositionForPicture('contain', 'top', sliver), 'center center');
-    assert.equal(raisedCaptionsUseBand('center top', horizontalLetterboxPx(sliver)), false);
+    assert.equal(raisedCaptionBand('contain', 'top', sliver), 0);
+  });
+
+  it('keeps a picture wider than 16:9 centered, with Raised captions in the bar under it', () => {
+    // A 2.35:1 clip in a 16:9 window: raised, it would leave a 174px bar below and none above.
+    const scope: PictureFrame = { videoWidth: 854, videoHeight: 364, viewportWidth: 1280, viewportHeight: 720 };
+    assert.equal(pictureFitsRaised(scope), false);
+    assert.equal(objectPositionForPicture('contain', 'top', scope), 'center center');
+    assert.equal(Math.round(raisedCaptionBand('contain', 'top', scope)), 87);
+    assert.equal(raisedCaptionBand('contain', 'center', scope), 0);
+    assert.equal(raisedCaptionBand('contain', 'top', scope, { raiseOnlyWithSubtitles: true, subtitlesOn: false }), 0);
+    assert.equal(raisedCaptionBand('cover', 'top', scope), 0);
+    // The lower half of a short window's bar cannot hold a row: captions rest as in Centered.
+    assert.equal(raisedCaptionBand('contain', 'top', { ...scope, viewportWidth: 640, viewportHeight: 360 }), 0);
+  });
+
+  it('still raises 16:9, 1.85:1 and 1.9:1 pictures and taller ones', () => {
+    const window1610 = { viewportWidth: 1920, viewportHeight: 1200 };
+    for (const [videoWidth, videoHeight] of [[1920, 1080], [1998, 1080], [4096, 2160], [1920, 1012]] as const) {
+      const frame = { videoWidth, videoHeight, ...window1610 };
+      assert.equal(pictureFitsRaised(frame), true, `${videoWidth}x${videoHeight}`);
+      assert.equal(objectPositionForPicture('contain', 'top', frame), 'center top');
+      assert.equal(raisedCaptionBand('contain', 'top', frame), horizontalLetterboxPx(frame));
+    }
+    for (const [videoWidth, videoHeight] of [[2000, 1000], [1920, 804], [1920, 800]] as const) {
+      assert.equal(pictureFitsRaised({ videoWidth, videoHeight, ...window1610 }), false, `${videoWidth}x${videoHeight}`);
+    }
+    assert.equal(pictureFitsRaised({ videoWidth: 1080, videoHeight: 1920, ...window1610 }), true);
+    assert.equal(pictureFitsRaised({ videoWidth: 0, videoHeight: 0, ...window1610 }), true);
   });
 
   it('measures the band beside a 150px vertical tab column', () => {
@@ -95,9 +123,8 @@ describe('picture align', () => {
       const position = objectPositionForPicture('contain', 'top', measured);
       assert.equal(pictureHasLetterbox(measured), expected, `${band}px band`);
       assert.equal(position, expected ? 'center top' : 'center center');
-      assert.equal(raisedCaptionsUseBand(position, horizontalLetterboxPx(measured)), expected);
-      assert.equal(raisedCaptionsUseBand('center top', band), expected);
-      assert.equal(raisedCaptionsUseBand('center center', band), false);
+      assert.equal(raisedCaptionBand('contain', 'top', measured) > 0, expected);
+      assert.equal(raisedCaptionBand('contain', 'center', measured), 0);
       assert.equal(objectPositionForPicture('contain', 'center', measured), 'center center');
       assert.equal(objectPositionForPicture('cover', 'top', measured), 'center center');
       assert.equal(objectPositionForPicture('fill', 'top', measured), 'center center');
@@ -115,7 +142,7 @@ describe('picture align', () => {
       const frame = { ...widescreen, [dimension]: 0 };
       assert.equal(pictureHasLetterbox(frame), true);
       assert.equal(objectPositionForPicture('contain', 'top', frame), 'center top');
-      assert.equal(raisedCaptionsUseBand('center top', horizontalLetterboxPx(frame)), false);
+      assert.equal(raisedCaptionBand('contain', 'top', frame), 0);
     }
   });
 

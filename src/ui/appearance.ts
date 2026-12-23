@@ -96,6 +96,20 @@ export function pictureEdgeInsets(frame: PictureFrame, fit: VideoFitMode, positi
 }
 
 /**
+ * Widest picture Raised lifts. Raised is made for a 16:9 picture over a short caption bar; a wider one
+ * (2:1, 2.35:1, 2.39:1) would leave a tall bar below, with the captions far from the picture, so it
+ * stays centered. The margin over 16:9 (1.78) keeps 1.85:1 and 1.9:1 (DCI) pictures raised.
+ */
+export const RAISED_MAX_ASPECT = 1.95;
+
+/** The picture is no wider than Raised lifts. Unknown sizes keep the stored Raised choice until measured. */
+export function pictureFitsRaised(frame: PictureFrame): boolean {
+  const { videoWidth, videoHeight } = frame;
+  if (!(videoWidth > 0 && videoHeight > 0)) return true;
+  return videoWidth / videoHeight <= RAISED_MAX_ASPECT;
+}
+
+/**
  * A fitted picture leaves a usable bar when the viewport is taller than the video
  * by at least one caption line plus its padding and edge gap. A sliver stays
  * centered. Unknown sizes keep the stored Raised choice until measured.
@@ -106,12 +120,28 @@ export function pictureHasLetterbox(frame: PictureFrame): boolean {
   return horizontalLetterboxPx(frame) >= raisedCaptionBandMin();
 }
 
-/** Caption chrome follows a measured band that can hold one row. An unmeasured frame can stay `center top` without that treatment. */
-export function raisedCaptionsUseBand(position: string, bandHeight: number): boolean {
-  return position === 'center top' && bandHeight >= raisedCaptionBandMin();
+/**
+ * The bar under the picture that Raised captions sit in. A raised picture has the whole letterbox below it;
+ * a picture too wide to raise stays centered and its captions take the lower half instead of covering it.
+ * 0 when captions rest as in Centered: another layout or fit, Raised waiting for subtitles, an unmeasured
+ * frame, or a bar too short for one row.
+ */
+export function raisedCaptionBand(
+  fit: VideoFitMode,
+  align: PictureAlign,
+  frame: PictureFrame,
+  options?: PicturePositionOptions
+): number {
+  if (fit !== 'contain') return 0;
+  if (effectivePictureAlign(align, options?.raiseOnlyWithSubtitles === true, options?.subtitlesOn === true) !== 'top') return 0;
+  const band = pictureEdgeInsets(frame, fit, objectPositionForPicture(fit, align, frame, options)).bottom;
+  return band >= raisedCaptionBandMin() ? band : 0;
 }
 
-/** Letterbox alignment inside a full-viewport video box. Fill, stretch, and a window without a bottom bar stay centered. */
+/**
+ * Letterbox alignment inside a full-viewport video box. Fill, stretch, a window without a bottom bar
+ * and a picture wider than Raised lifts stay centered.
+ */
 export function objectPositionForPicture(
   fit: VideoFitMode,
   align: PictureAlign,
@@ -123,6 +153,6 @@ export function objectPositionForPicture(
     options?.raiseOnlyWithSubtitles === true,
     options?.subtitlesOn === true
   );
-  if (fit === 'contain' && effective === 'top' && (!frame || pictureHasLetterbox(frame))) return 'center top';
+  if (fit === 'contain' && effective === 'top' && (!frame || (pictureHasLetterbox(frame) && pictureFitsRaised(frame)))) return 'center top';
   return 'center center';
 }

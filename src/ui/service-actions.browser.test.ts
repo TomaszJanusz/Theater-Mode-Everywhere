@@ -190,6 +190,7 @@ describe('service action CTA', { skip: skipUnlessEngine('chromium') }, () => {
     await page.addScriptTag({ content: uiBundle });
     const report = await page.evaluate(`(async () => {
       document.documentElement.className = 'theater-everywhere-netflix-stage theater-everywhere-picture-top';
+      document.documentElement.style.setProperty('--theater-object-position', 'center top');
       const video = document.querySelector('video');
       Object.defineProperties(video, { videoWidth: {value:1920}, videoHeight: {value:1080} });
       video.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh';

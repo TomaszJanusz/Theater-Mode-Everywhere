@@ -130,7 +130,7 @@ import {
   objectPositionForPicture,
   PICTURE_ALIGN_STORAGE_KEY,
   RAISE_ONLY_WITH_SUBTITLES_STORAGE_KEY,
-  raisedCaptionsUseBand,
+  raisedCaptionBand,
   resolvePictureAlign,
   resolveRaiseOnlyWithSubtitles,
   resolveVideoFitMode,
@@ -1006,14 +1006,13 @@ function measurePictureLayout(): () => void {
   const frame = currentPictureFrame();
   const position = objectPositionForPicture(fit, ui().pictureAlign, frame, picturePositionOptions());
   const letterbox = horizontalLetterboxPx(frame);
+  // Raised captions sit in the bar under the picture, also under a picture too wide to raise.
+  const captionsInBand = raisedCaptionBand(fit, ui().pictureAlign, frame, picturePositionOptions()) > 0;
   return () => {
     const root = document.documentElement;
     const previous = root.style.getPropertyValue('--theater-object-position');
     if (previous !== '' && previous !== position && !isMotionReduced()) beginPictureMove();
-    root.classList.toggle(
-      'theater-everywhere-picture-top',
-      raisedCaptionsUseBand(position, letterbox)
-    );
+    root.classList.toggle('theater-everywhere-picture-top', captionsInBand);
     document.documentElement.style.setProperty('--theater-object-fit', fit);
     document.documentElement.style.setProperty('--theater-object-position', position);
     root.style.setProperty('--theater-letterbox', `${Math.round(letterbox)}px`);
