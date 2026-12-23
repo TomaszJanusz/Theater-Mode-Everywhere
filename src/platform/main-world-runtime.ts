@@ -204,12 +204,12 @@ export function installMainWorldRuntime(): void {
       return result;
     };
 
-    // A registered provider whose host replaces fetch with its own transport vetoes the wrapper
-    // (`wrapFetch: false`); Response JSON/text observers and XHR still harvest.
-    // A plain value, never an accessor: YouTube locks the property with a descriptor that has no `value`, which turns
-    // an accessor into `undefined`, and a setter that wraps again never reads back what a page or extension assigned.
+    // A registered provider can veto the wrapper (`wrapFetch: false`) where the host's fetch must stay untouched;
+    // Response JSON/text observers and XHR still harvest.
+    // A plain value, never an accessor: a page script can lock the property with a descriptor that has no `value`, which
+    // turns an accessor into `undefined`, and a setter that wraps again never reads back what a page or extension assigned.
     if (wrapsFetch(harvests)) {
-      try { window.fetch = wrapFetch(window.fetch); } catch { /* Locked before startup: the observers below remain. */ }
+      try { window.fetch = wrapFetch(window.fetch.bind(window)); } catch { /* Locked before startup: the observers below remain. */ }
     }
 
     installXhrHarvest(XMLHttpRequest.prototype, (xhr, url) => {

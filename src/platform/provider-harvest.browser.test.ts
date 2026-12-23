@@ -77,7 +77,7 @@ for (const engine of testEngines()) describe(`${engine} registered MAIN harvest`
   });
 
   const readCached = (page: Page): Promise<unknown> => page.waitForFunction(url => (window as unknown as { ShippedMain: { readCachedTimedtextBody(url: string): string | null } }).ShippedMain.readCachedTimedtextBody(url) !== null, TIMEDTEXT);
-  // The inline script YouTube serves some viewers. Without a `value`, this turns an accessor into `undefined`.
+  // A page script locking the property. Without a `value`, this turns an accessor into `undefined`.
   const LOCK_FETCH = "Object.defineProperty(window, 'fetch', { writable: false, configurable: false });";
 
   it('keeps fetch working and harvested after the page locks window.fetch', async t => {
@@ -87,6 +87,17 @@ for (const engine of testEngines()) describe(`${engine} registered MAIN harvest`
     // Bytes, not text() or json(): only the fetch wrapper's clone can fill the caption cache.
     assert.equal(await page.evaluate(async url => new TextDecoder().decode(await (await fetch(url)).arrayBuffer()), TIMEDTEXT), BODY);
     await readCached(page);
+  });
+
+  it('serves fetch called on any receiver, as a page may keep it on an object of its own', async t => {
+    const page = await open(t, engine);
+    await page.addScriptTag({ content: shipped });
+    const bodies = await page.evaluate(`(async url => {
+      const bare = window.fetch;
+      const calls = [() => bare(url), () => ({ load: window.fetch }).load(url), () => window.fetch.call({}, url), () => window.fetch.call(document, url)];
+      return Promise.all(calls.map(call => call().then(response => response.text(), String)));
+    })(${JSON.stringify(TIMEDTEXT)})`);
+    assert.deepEqual(bodies, [BODY, BODY, BODY, BODY]);
   });
 
   it('starts over a fetch that was locked first and still harvests what the page reads', async t => {

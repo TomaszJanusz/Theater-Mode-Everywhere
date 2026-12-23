@@ -159,10 +159,10 @@ for (const browserType of selectTestEngines([chromium, firefox], engine => engin
     })()`);
     assert.equal(await page.evaluate(async () => {
       const request = new Request('https://www.youtube.com/unrelated', { method: 'POST', body: 'host-body' });
-      const init = { credentials: 'include' as const }; const receiver = {};
-      const response = await window.fetch.call(receiver, request, init);
+      const init = { credentials: 'include' as const };
+      const response = await window.fetch.call({} as Window, request, init);
       return window.eval('window.forwarded').input === request && window.eval('window.forwarded').init === init
-        && window.eval('window.forwarded').receiver === receiver && !request.bodyUsed && await response.text() === 'arguments';
+        && window.eval('window.forwarded').receiver === window && !request.bodyUsed && await response.text() === 'arguments';
     }), true);
   });
 

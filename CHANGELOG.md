@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- YouTube no longer says you're offline or gets stuck when you open another video, search or turn on its captions while other sites work. For some viewers YouTube locks the browser function it loads data with, and the extension's hook then left that function missing, even with YouTube on the exclusion list.
+- YouTube and other supported services keep working when a script on the page locks the browser function they load data with (`fetch`). The extension's hook then left that function missing, even with the site on the exclusion list; on YouTube, search, opening another video and captions stopped working, and it could say you're offline.
 - In the Raised layout, video wider than about 2:1 (such as 2.35:1 films) no longer goes to the top above a tall black bar. It moves up at most until two subtitle lines at your chosen size fit below it, so a tall letterbox stays split evenly around the picture. When two lines don't fit (large subtitles in a small window), it is raised fully as before. 16:9, 1.85:1 and taller video is unchanged.
 
 ## [2.2.0] - 2026-12-22
