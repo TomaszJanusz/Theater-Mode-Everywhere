@@ -710,7 +710,9 @@ async function captureKeyboardShortcutSource(
       await waitForExpression(
         cdp,
         sessionId,
-        `(() => { const overlay = ${helpOverlay}; return !!overlay && getComputedStyle(overlay).direction === ${JSON.stringify(getLocaleBidiDir(locale.code))}; })()`,
+        getLocaleBidiDir(locale.code) === 'rtl'
+          ? `(() => { const overlay = ${helpOverlay}; return !!overlay && getComputedStyle(overlay).direction === "rtl"; })()`
+          : `(() => { const overlay = ${helpOverlay}; return !!overlay && getComputedStyle(overlay).direction === "ltr"; })()`,
         5_000,
       );
       // The promo label sits over the dialog title and names the dialog itself; a shorter label would leave the
