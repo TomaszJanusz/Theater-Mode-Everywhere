@@ -44,7 +44,7 @@ export const FALLBACK_MESSAGES: Record<string, string> = {
   appearanceTitle: 'Appearance',
   appearanceDescription: 'Choose where the picture sits, and the accent for controls, sliders, shortcuts, and highlights.',
   pictureAlignCenterDescription: 'Picture stays in the middle of the screen. Best\u00a0for\u00a016:9\u00a0screens.',
-  pictureAlignTopDescription: 'Picture sits at the top, with a black band below for subtitles. Best for 16:10 and 4:3\u00a0screens.',
+  pictureAlignTopDescription: 'Picture moves up, leaving a black band below for subtitles. Best for 16:10 and 4:3\u00a0screens.',
   pictureAlignSubtitlesOnlyTitle: 'Raised only with subtitles',
   pictureAlignSubtitlesOnlyDescription: 'Use Raised when subtitles are on and Centered when they are off.',
   authorBylineTitle: 'Channel beside the title',

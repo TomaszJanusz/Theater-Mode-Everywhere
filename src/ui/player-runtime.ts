@@ -128,9 +128,10 @@ import {
   resolveAccentColorPreset,
   horizontalLetterboxPx,
   objectPositionForPicture,
+  pictureTopShare,
   PICTURE_ALIGN_STORAGE_KEY,
   RAISE_ONLY_WITH_SUBTITLES_STORAGE_KEY,
-  raisedCaptionsUseBand,
+  raisedCaptionBand,
   resolvePictureAlign,
   resolveRaiseOnlyWithSubtitles,
   resolveVideoFitMode,
@@ -903,13 +904,21 @@ type SavedInlineStyleState = {
 
 const theaterElementInlineStyleState = new WeakMap<HTMLElement, SavedInlineStyleState>();
 
+/** The last size measured on the session's video; a source change reports none until its metadata. */
+let lastPictureSize: { element: HTMLElement; width: number; height: number } | null = null;
+
 function currentPictureFrame() {
   const element = session.element;
   const rect = element?.getBoundingClientRect();
   const video = element instanceof HTMLVideoElement ? element : null;
+  let width = video?.videoWidth ?? 0;
+  let height = video?.videoHeight ?? 0;
+  // Between sources, lay out by the last measured size so the picture does not slide away and back.
+  if (element && width > 0 && height > 0) lastPictureSize = { element, width, height };
+  else if (element && lastPictureSize?.element === element) ({ width, height } = lastPictureSize);
   return {
-    videoWidth: video?.videoWidth ?? 0,
-    videoHeight: video?.videoHeight ?? 0,
+    videoWidth: width,
+    videoHeight: height,
     viewportWidth: rect && rect.width > 0 ? rect.width : window.innerWidth,
     viewportHeight: rect && rect.height > 0 ? rect.height : window.innerHeight,
   };
@@ -921,7 +930,8 @@ let pictureMoveTimer: number | undefined;
 function picturePositionOptions() {
   return {
     raiseOnlyWithSubtitles: ui().raiseOnlyWithSubtitles,
-    subtitlesOn: refs.subtitlesOn
+    subtitlesOn: refs.subtitlesOn,
+    captionScale: ui().captionStyle.fontScale
   };
 }
 
@@ -1004,23 +1014,22 @@ function applyTheaterPictureLayout(): void {
 function measurePictureLayout(): () => void {
   const fit = ui().videoFit;
   const frame = currentPictureFrame();
-  const position = objectPositionForPicture(fit, ui().pictureAlign, frame, picturePositionOptions());
+  const root = document.documentElement;
+  const previous = root.style.getPropertyValue('--theater-object-position');
+  const options = picturePositionOptions();
+  const position = objectPositionForPicture(fit, ui().pictureAlign, frame, options);
   const letterbox = horizontalLetterboxPx(frame);
+  const captionsInBand = raisedCaptionBand(fit, ui().pictureAlign, frame, options) > 0;
   return () => {
-    const root = document.documentElement;
-    const previous = root.style.getPropertyValue('--theater-object-position');
     if (previous !== '' && previous !== position && !isMotionReduced()) beginPictureMove();
-    root.classList.toggle(
-      'theater-everywhere-picture-top',
-      raisedCaptionsUseBand(position, letterbox)
-    );
+    root.classList.toggle('theater-everywhere-picture-top', captionsInBand);
     document.documentElement.style.setProperty('--theater-object-fit', fit);
     document.documentElement.style.setProperty('--theater-object-position', position);
     root.style.setProperty('--theater-letterbox', `${Math.round(letterbox)}px`);
-    // Raised playback puts the whole letterbox below the picture. Other fits
-    // and unavailable media dimensions use the playback viewport's center.
-    const pictureHeight = frame.viewportHeight - (position === 'center top' ? letterbox : 0);
-    root.style.setProperty('--theater-hud-center-y', `${pictureHeight / 2}px`);
+    // The picture's middle: Raised moves it up by its share of the letterbox. Other fits
+    // and unknown media sizes give the playback viewport's center.
+    const centerY = (frame.viewportHeight - letterbox) / 2 + letterbox * pictureTopShare(position);
+    root.style.setProperty('--theater-hud-center-y', `${centerY}px`);
     if (session.element) {
       session.element.style.setProperty('object-fit', fit, 'important');
       session.element.style.setProperty('--theater-object-fit', fit);
@@ -1094,7 +1103,10 @@ function persistCaptionStyle(changes: Partial<CaptionStyle>, save = true): void 
 }
 
 function applyCaptionStyleToTheater(style: CaptionStyle): void {
+  const rescaled = style.fontScale !== ui().captionStyle.fontScale;
   uiStore.dispatch({ type: 'SET_CAPTION_STYLE', value: style });
+  // A wide picture leaves room for two rows of the new size.
+  if (rescaled && ui().theaterActive) applyTheaterPictureLayout();
   if (session.element) applyCaptionStyle(document.documentElement, ui().captionStyle);
   const wrapper = queryPlayerUi('.theater-controls-wrapper') as ExtendedHTMLDivElement | null;
   wrapper?._mediaFeatures?.setCaptionStyle(ui().captionStyle);
@@ -2482,6 +2494,8 @@ function keepTheaterVideoBound(video: HTMLVideoElement): void {
   bindingScope.listen(document, 'resize', (event: Event) => {
     if (event.target === session.element) schedulePictureLayout();
   }, true);
+  // Media events are not composed: a video in a shadow root reports its new size only to itself.
+  bindingScope.listen(video, 'resize', schedulePictureLayout);
   bindingScope.listen(document, 'fullscreenchange', schedulePictureLayout);
 
   // The host starts replacing its page; the pin waits for the frame, which still precedes its paint.
@@ -2787,6 +2801,8 @@ function exitTheaterMode(
   unmountTheaterStage();
   unmountProviderStages();
   document.documentElement.style.removeProperty('--theater-letterbox');
+  document.documentElement.style.removeProperty('--theater-object-position');
+  lastPictureSize = null;
   document.documentElement.style.removeProperty('--theater-hud-center-y');
   clearCaptionStyle(document.documentElement);
 

@@ -92,7 +92,7 @@
     "message": "Nahoře"
   },
   "pictureAlignTopDescription": {
-    "message": "Obraz je nahoře, pod ním je černý pruh pro titulky. Nejlepší pro obrazovky 16:10 a 4:3."
+    "message": "Obraz se posune nahoru a pod ním zůstane černý pruh pro titulky. Nejlepší pro obrazovky 16:10 a 4:3."
   },
   "pictureAlignSubtitlesOnlyTitle": {
     "message": "Nahoře jen s titulky"

@@ -14,7 +14,7 @@ import {
 } from '../media-features/caption-dock';
 import { isMotionReduced } from '../appearance-runtime';
 import { measureNextFrame } from '../core/frame-batch';
-import { horizontalLetterboxPx } from './appearance';
+import { pictureEdgeInsets } from './appearance';
 import { HEADER_HUD_CLASS } from './hud';
 import { resolveChromeVisibility } from './controls-visibility';
 import { renderKbdText } from './kbd-text';
@@ -255,13 +255,15 @@ export function createToolbar(ctx: PlayerChromeContext, pictureGeometryChanged: 
     const viewportWidth = mediaRect.width || window.innerWidth;
     const pictureHeight = mediaRect.height || window.innerHeight;
     const viewportHeight = pictureHeight + controlsHeight;
-    const raised = document.documentElement.classList.contains('theater-everywhere-picture-top');
+    // The picture layout writes this class and the position together.
+    const raised = root.classList.contains('theater-everywhere-picture-top');
     const video = element instanceof HTMLVideoElement ? element : null;
-    const band = raised ? horizontalLetterboxPx({
+    // The bar under the picture: the whole letterbox when raised, the part a wide picture leaves below it.
+    const band = raised ? pictureEdgeInsets({
       videoWidth: video?.videoWidth ?? 0,
       videoHeight: video?.videoHeight ?? 0,
       viewportWidth, viewportHeight: pictureHeight
-    }) : 0;
+    }, 'contain', root.style.getPropertyValue('--theater-object-position')).bottom : 0;
     const placeInBand = raised && band > 0;
     const overlay = dockOverlayCache?.classList.contains('visible') ? dockOverlayCache : null;
     const overlayText = overlay ? overlayTextCache : null;
