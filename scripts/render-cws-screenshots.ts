@@ -647,8 +647,12 @@ async function captureKeyboardShortcutSource(
         deviceScaleFactor: 1,
         mobile: false,
       }, sessionId);
-      await cdp.call('Page.bringToFront', {}, sessionId);
+      // Without entrance animations the dialog rasterizes the same way on every run.
+      await cdp.call('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+      }, sessionId);
       await delay(1_000);
+      await bringCaptureTabToFront(cdp, targetId, sessionId);
       await cdp.call('Page.navigate', { url: capturePageUrl }, sessionId);
 
       await waitForExpression(cdp, sessionId, 'document.readyState !== "loading" && !!document.querySelector("video")', 20_000);
@@ -690,15 +694,32 @@ async function captureKeyboardShortcutSource(
         await dispatchCaptureShortcut(cdp, sessionId, 'T');
       }
       await waitForExpression(cdp, sessionId, '!!document.querySelector(".theater-everywhere-video-active")', 20_000);
-      await delay(350);
-      await dispatchCaptureShortcut(cdp, sessionId, 'H');
-      await waitForExpression(cdp, sessionId, '!!document.querySelector(".theater-help-overlay")', 10_000);
+      // A playing video shows a different frame behind the overlay on every run; hold one frame so the capture repeats.
+      await evaluate(cdp, sessionId, '(() => { const video = document.querySelector("video"); video.pause(); video.currentTime = 8; return true; })()');
       await waitForExpression(
         cdp,
         sessionId,
-        `document.querySelector(".theater-help-overlay")?.dir === ${JSON.stringify(getLocaleBidiDir(locale.code))}`,
+        '(() => { const video = document.querySelector("video"); return video.paused && !video.seeking && video.currentTime === 8 && video.readyState >= 2; })()',
+        10_000,
+      );
+      await delay(350);
+      await dispatchCaptureShortcut(cdp, sessionId, 'H');
+      // The player UI renders in the shadow root of the #theater-everywhere-ui host, which carries the direction.
+      const helpOverlay = 'document.getElementById("theater-everywhere-ui")?.shadowRoot?.querySelector(".theater-help-overlay")';
+      await waitForExpression(cdp, sessionId, `!!${helpOverlay}`, 10_000);
+      await waitForExpression(
+        cdp,
+        sessionId,
+        getLocaleBidiDir(locale.code) === 'rtl'
+          ? `(() => { const overlay = ${helpOverlay}; return !!overlay && getComputedStyle(overlay).direction === "rtl"; })()`
+          : `(() => { const overlay = ${helpOverlay}; return !!overlay && getComputedStyle(overlay).direction === "ltr"; })()`,
         5_000,
       );
+      // The promo label sits over the dialog title and names the dialog itself; a shorter label would leave the
+      // end of the covered title showing as stray letters.
+      await evaluate(cdp, sessionId, `(() => { const title = ${helpOverlay}?.querySelector(".te-dialog-title"); if (title) title.style.visibility = "hidden"; return !!title; })()`);
+      // The dialog focuses its close button on open; its focus ring is noise in a promo shot.
+      await evaluate(cdp, sessionId, '(() => { document.getElementById("theater-everywhere-ui")?.shadowRoot?.activeElement?.blur(); return true; })()');
       await delay(1_000);
 
       const { data } = await cdp.call<{ data: string }>('Page.captureScreenshot', {
@@ -714,6 +735,25 @@ async function captureKeyboardShortcutSource(
     await stopChrome(chrome);
     await removeTempDir(profileDir);
   }
+}
+
+/**
+ * The install opens the first-run setup in Settings. That tab would hide the capture page, and Chrome
+ * defers media loading in hidden tabs, so close the extension's pages until the capture tab is visible.
+ */
+async function bringCaptureTabToFront(cdp: CdpClient, targetId: string, sessionId: string): Promise<void> {
+  await waitFor(async () => {
+    const { targetInfos } = await cdp.call<{ targetInfos: { targetId: string; type: string; url: string }[] }>(
+      'Target.getTargets',
+    );
+    for (const target of targetInfos) {
+      if (target.type === 'page' && target.targetId !== targetId && target.url.startsWith('chrome-extension://')) {
+        await cdp.call('Target.closeTarget', { targetId: target.targetId });
+      }
+    }
+    await cdp.call('Page.bringToFront', {}, sessionId);
+    return Boolean(await evaluate(cdp, sessionId, 'document.visibilityState === "visible"'));
+  }, 10_000, 'the capture tab to become visible');
 }
 
 async function startVideoCaptureServer(videoFilePath: string): Promise<{ server: Server; url: string }> {

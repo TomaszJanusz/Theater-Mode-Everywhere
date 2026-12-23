@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { CHROME_LIMITS } from './print-store-listing';
@@ -8,6 +8,7 @@ const listingsRoot = path.resolve(__dirname, '../store-listings');
 const chromeRoot = path.join(listingsRoot, 'chrome');
 const amoRoot = path.join(listingsRoot, 'amo');
 const extensionLocalesRoot = path.resolve(__dirname, '../_locales');
+const promoRoot = path.join(listingsRoot, 'assets/cws-promo');
 
 // Chrome Web Store rejects descriptions that read as keyword spam, so every
 // language names exactly these four supported services (YouTube in all packs),
@@ -116,6 +117,20 @@ describe('store listings', () => {
       readdirSync(extensionLocalesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(),
       locales
     );
+  });
+
+  it('has a complete set of 1280x800 promo screenshots per locale', () => {
+    // `pnpm store:cws:screenshots` renders one PNG per comparison pair plus the two single shots.
+    const pairs = JSON.parse(readFileSync(path.join(promoRoot, 'pairs.json'), 'utf8')) as { pairs: Array<{ id: string }> };
+    const expected = [...pairs.pairs.map((pair) => `${pair.id}.png`), 'full_ui.png', 'keyboard_shortcuts.png'].sort();
+    for (const locale of locales) {
+      const dir = path.join(promoRoot, 'screenshots-1280x800', locale);
+      assert.deepEqual(existsSync(dir) ? readdirSync(dir).sort() : [], expected, `screenshots-1280x800/${locale}`);
+      for (const file of expected) {
+        const header = readFileSync(path.join(dir, file)).subarray(0, 24);
+        assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], [1280, 800], `${locale}/${file}`);
+      }
+    }
   });
 
   it('has a non-empty long description per Chrome locale within 16,000 characters', () => {

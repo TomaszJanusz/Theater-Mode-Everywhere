@@ -16,7 +16,12 @@ localized Chrome Web Store comparison screenshots.
 
 ```sh
 pnpm store:cws:screenshots
+pnpm store:cws:screenshots -- --locale cs
 ```
+
+Every language in `_locales/` gets a set; `--locale` regenerates one without
+touching the others. `CHROME_PATH` selects the browser (default: Google Chrome
+on macOS; on Linux, Chrome for Testing works).
 
 The generator keeps the Affinity layouts, replaces outlined label glyphs with
 editable SVG text in temporary render files, embeds local `@font-face`
