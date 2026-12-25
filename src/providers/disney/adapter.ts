@@ -243,6 +243,9 @@ export class DisneyAdapter implements MediaFeaturesAdapter {
   private hostFallbackFor: string | null = null;
   /** The next activateCaptionTrack(null) is the controller's cleanup after a failed pick, so the host layer stays up. */
   private keepHostFallback = false;
+  /** The rendition Disney+ last showed, for a title change before its player can be read; an explicit Off clears it. */
+  private lastNative: DisneyNativeCaption | null = null;
+  private shownTrack: string | null = null;
 
   private readHarvest(): void {
     const mediaId = disneyPlayId(window.location.href);
@@ -357,8 +360,11 @@ export class DisneyAdapter implements MediaFeaturesAdapter {
   }
 
   hostCaptionTrack(): string | null {
-    const native = this.tracks.length > 0 ? this.audio.nativeCaption() : null;
-    return native ? matchDisneyNativeCaption(this.tracks, native)?.id ?? null : null;
+    if (this.tracks.length === 0) return null;
+    // A player carried over to the next title cannot be read until it reloads; its caption setting is the account's.
+    const native = this.audio.nativeCaption();
+    if (native !== undefined) this.lastNative = native;
+    return this.lastNative ? matchDisneyNativeCaption(this.tracks, this.lastNative)?.id ?? null : null;
   }
 
   async listCaptionTracks(): Promise<CaptionTrack[]> {
@@ -428,6 +434,8 @@ export class DisneyAdapter implements MediaFeaturesAdapter {
       else {
         this.hostFallbackFor = null;
         this.hideHostCaptions(this.tracks.length > 0);
+        // The controller's own Off (reset, or a title without the track) finds the shown track gone from the list.
+        if (this.tracks.some((track) => track.id === this.shownTrack)) this.lastNative = null;
       }
       return { status: 'off', delivery: 'none', cues: [] };
     }
@@ -436,6 +444,7 @@ export class DisneyAdapter implements MediaFeaturesAdapter {
     if (this.mediaId() !== mediaId) return result;
     // A pick that cannot load leaves the viewer with Disney+'s own cue rather than nothing.
     this.keepHostFallback = result.status !== 'active';
+    if (!this.keepHostFallback) this.shownTrack = id;
     this.hostFallbackFor = this.keepHostFallback ? mediaId : null;
     if (this.keepHostFallback) this.hideHostCaptions(false);
     return result;

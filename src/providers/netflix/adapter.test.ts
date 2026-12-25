@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 
 
 import { contentTitle } from '../../media-features/content-title';
@@ -179,5 +179,94 @@ describe('Netflix caption request bridge', () => {
     } finally {
       Object.assign(globalThis, { window: previous });
     }
+  });
+});
+
+describe('Netflix selected subtitle track', () => {
+  const OFF = 'T:2:1;1;NONE;0;1;0;0;';
+  const FORCED_OFF = 'T:2:0;1;pl;1;1;0;0;';
+  const POLISH = 'T:2:1;1;pl;0;0;0;0;';
+  const ENGLISH = 'T:2:1;1;en;0;0;0;0;';
+  // Netflix's name for Off in a language OFF_LABEL_RE does not know, on the forced track it selects for Off.
+  const FORCED_UNKNOWN = 'T:2:0;1;ro;1;1;0;0;';
+  const tracks = parseNetflixTextTracks([{ trackId: OFF, displayName: 'Aucun', isNoneTrack: true }, ...rawTracks,
+    { trackId: FORCED_UNKNOWN, bcp47: 'ro', displayName: 'Dezactivate', isForcedNarrative: true }]);
+
+  /** A watch page whose URL, published snapshot and MAIN-world acks the test drives separately. */
+  function watchPage(t: TestContext) {
+    const node = { textContent: '' };
+    const target = Object.assign(new TestWindow(), { location: { pathname: '/watch/1', href: '' } });
+    const requests: Array<{ trackId: string | null; videoId?: string }> = [];
+    target.addEventListener(NETFLIX_CAPTION_EVENT, ((event: Event) => {
+      const { requestId, ...request } = parseCaptionRequest((event as CustomEvent<unknown>).detail)!;
+      requests.push(request);
+      target.dispatchEvent(new CustomEvent(NETFLIX_ACK_EVENT, { detail: netflixCaptionAckDetail({ requestId, ok: true }) }));
+    }) as EventListener);
+    const previous = { window: globalThis.window, document: globalThis.document };
+    Object.assign(globalThis, { window: target, document: { querySelector: () => node } });
+    t.after(() => Object.assign(globalThis, previous));
+    return {
+      requests,
+      open(videoId: string) { target.location.pathname = `/watch/${videoId}`; },
+      publish(videoId: string, selectedTrackId?: string, captions = true) {
+        node.textContent = JSON.stringify(publishedNetflixPayload({ videoId, title: 'Film', captions, tracks, selectedTrackId }));
+      }
+    };
+  }
+
+  it('names the listed track Netflix shows, and follows a changed selection', async t => {
+    const host = watchPage(t);
+    const adapter = new NetflixAdapter();
+    host.publish('1', ENGLISH);
+    assert.equal(adapter.hostCaptionTrack(), `netflix:${ENGLISH}`);
+    assert.ok((await adapter.listCaptionTracks()).some(track => track.id === adapter.hostCaptionTrack()));
+    host.publish('1', POLISH);
+    assert.equal(adapter.hostCaptionTrack(), `netflix:${POLISH}`);
+    host.publish('1', OFF);
+    assert.equal(adapter.hostCaptionTrack(), null);
+    assert.deepEqual(host.requests, [], 'reading the selection never changes it');
+  });
+
+  it('has no track for no selection, an off or forced track, an unlisted track, withdrawn captions or another title', t => {
+    const host = watchPage(t);
+    const adapter = new NetflixAdapter();
+    assert.equal(adapter.hostCaptionTrack(), null, 'nothing published yet');
+    for (const selected of [undefined, OFF, FORCED_OFF, FORCED_UNKNOWN, 'T:2:1;1;fr;0;0;0;0;']) {
+      host.publish('1', selected);
+      assert.equal(adapter.hostCaptionTrack(), null, String(selected));
+    }
+    host.publish('1', ENGLISH, false);
+    assert.equal(adapter.hostCaptionTrack(), null, 'captions withdrawn');
+    host.publish('1', ENGLISH);
+    host.open('2');
+    assert.equal(adapter.hostCaptionTrack(), null, 'the snapshot still describes the previous title');
+  });
+
+  it('asks Netflix only for a change, and turns its own subtitles off only for the viewer', async t => {
+    const host = watchPage(t);
+    const adapter = new NetflixAdapter();
+    const show = () => adapter.activateCaptionTrack(`netflix:${ENGLISH}`);
+    host.publish('1', ENGLISH);
+    assert.deepEqual(await show(), { status: 'active', delivery: 'host', cues: [] });
+    host.publish('1', undefined, false);
+    assert.equal((await adapter.activateCaptionTrack(null)).status, 'off');
+    host.publish('1', ENGLISH);
+    await show();
+    host.open('2');
+    await adapter.activateCaptionTrack(null);
+    host.open('1');
+    await show();
+    host.open('2');
+    // The next title lists a track with the same id.
+    host.publish('2', ENGLISH);
+    await adapter.activateCaptionTrack(null);
+    adapter.invalidate();
+    await adapter.activateCaptionTrack(null);
+    assert.deepEqual(host.requests, [], 'a mirrored track, a withdrawn list, another title and a reset');
+
+    await show();
+    await adapter.activateCaptionTrack(null);
+    await adapter.activateCaptionTrack(`netflix:${POLISH}`);
+    assert.deepEqual(host.requests, [null, POLISH].map(trackId => ({ trackId, videoId: '2' })));
   });
 });

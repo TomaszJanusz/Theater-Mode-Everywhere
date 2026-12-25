@@ -49,14 +49,16 @@ async function open(test: TestContext, engine: 'chromium' | 'firefox', hive: { e
   }));
   await page.route(`${BASE}**`, route => {
     const pathname = new URL(route.request().url()).pathname;
+    // Each title has its own rendition files, so its tracks have their own ids.
+    const title = new URL(route.request().frame().url()).pathname.slice(-6);
     const polish = pathname.includes('_pl_') || pathname.endsWith('/pl.vtt');
     const cue = 'WEBVTT\n\n00:00:00.000 --> 00:59:00.000\n' + (polish ? 'Polish cue' : 'TME cue') + '\n';
     const media = (name: string) => `#EXTM3U\n#EXTINF:3600,\ntext/${name}.vtt\n`;
     const body = pathname.endsWith('una-ctr-all-test.m3u8')
       ? '#EXTM3U\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",FORCED=NO,URI="r/composite_en_NORMAL_test.m3u8"\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English SDH",LANGUAGE="en",FORCED=NO,CHARACTERISTICS="public.accessibility.describes-music-and-sound",URI="r/composite_en_SDH_test.m3u8"\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Polish",LANGUAGE="pl",FORCED=NO,URI="r/composite_pl_NORMAL_test.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",FORCED=NO,URI="r/composite_en_NORMAL_' + title + '.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English SDH",LANGUAGE="en",FORCED=NO,CHARACTERISTICS="public.accessibility.describes-music-and-sound",URI="r/composite_en_SDH_' + title + '.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Polish",LANGUAGE="pl",FORCED=NO,URI="r/composite_pl_NORMAL_' + title + '.m3u8"\n'
       : pathname.endsWith('.m3u8') ? media(polish ? 'pl' : 'en')
         : cue;
     // A Polish pick that cannot load stands in for a rendition the CDN refuses.
@@ -144,6 +146,52 @@ describe('Disney+ native captions and the TME subtitle menu', () => {
       await page.keyboard.press('Escape');
       await page.locator('.theater-controls-wrapper').waitFor({ state: 'detached' });
       assert.deepEqual(await native(page), { painted: true, attr: false });
+    });
+
+    it(`follows Disney+'s caption into the next title in theater, in ${engine}`, { timeout: 60_000 }, async t => {
+      const page = await open(t, engine, { enabled: true });
+      await ready(page, 'English SDH', 'TME cue');
+      const navigate = (last: number) => page.evaluate(last => {
+        history.pushState({}, '', `/pl-pl/play/86e14fdb-3841-4282-ad38-00000000000${last}`);
+        return fetch('https://disney.playback.edge.bamgrid.com/v7/playback/ctr-regular', { method: 'POST' }).then(() => {});
+      }, last);
+      const reload = () => page.evaluate(() => {
+        for (const type of ['emptied', 'loadstart', 'loadedmetadata']) document.querySelector('video')!.dispatchEvent(new Event(type));
+      });
+      // The page can move on before Hive reloads. Until then Hive cannot be read, and the caption it last showed stands,
+      // also after the Off the controller sends because the previous title's track is not in this list.
+      const nextCue = page.waitForResponse(/\.vtt$/, { timeout: 10_000 });
+      await navigate(1);
+      await nextCue;
+      await ready(page, 'English SDH', 'TME cue');
+      await reload();
+      await ready(page, 'English SDH', 'TME cue');
+
+      // Off in Disney+ is followed once Hive can be read for the title.
+      await page.evaluate(() => { (window as unknown as { __hive: { captions: { enabled: boolean } } }).__hive.captions.enabled = false; });
+      await page.evaluate(() => { history.pushState({}, '', '/pl-pl/play/86e14fdb-3841-4282-ad38-000000000002'); });
+      await reload();
+      await navigate(2);
+      await ready(page, 'Off', '');
+    });
+
+    it(`keeps the viewer's Off when the next title arrives before Hive reloads, in ${engine}`, { timeout: 60_000 }, async t => {
+      const page = await open(t, engine, { enabled: true });
+      await ready(page, 'English SDH', 'TME cue');
+      await choose(page, 'Off');
+      await ready(page, 'Off', '');
+      const cues: string[] = [];
+      page.on('request', request => { if (request.url().endsWith('.vtt')) cues.push(request.url()); });
+      // Logged when the controller has the next title's list; it marks CC busy in the same turn if it picks from it.
+      const nextTitle = page.waitForEvent('console', { predicate: message => message.text().includes('Caption state:'), timeout: 10_000 });
+      await page.evaluate(() => {
+        history.pushState({}, '', '/pl-pl/play/86e14fdb-3841-4282-ad38-000000000001');
+        return fetch('https://disney.playback.edge.bamgrid.com/v7/playback/ctr-regular', { method: 'POST' }).then(() => {});
+      });
+      await nextTitle;
+      assert.notEqual(await page.locator('.cc-btn').getAttribute('aria-busy'), 'true', 'nothing is loading');
+      await ready(page, 'Off', '');
+      assert.deepEqual(cues, []);
     });
 
     it(`keeps Disney+'s own cue when a TME language cannot load, in ${engine}`, { timeout: 60_000 }, async t => {

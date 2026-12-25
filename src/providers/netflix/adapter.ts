@@ -83,6 +83,9 @@ export function requestNetflixHostCaption(
 export class NetflixAdapter implements MediaFeaturesAdapter {
   private previewVideoId: string | null = null;
   private previewCache = new Map<number, PreviewFrame>();
+  /** The track shown in the menu because Netflix already had it on; TME never requested it. */
+  private mirrored: { videoId: string | undefined; trackId: string } | null = null;
+  private resetting = false;
   private readonly audio: NetflixAudioClient;
   constructor(video: HTMLVideoElement | null = null, clock?: AudioRecoveryClock) { this.audio = new NetflixAudioClient(video, clock); }
   private read(): NetflixSnapshot | null {
@@ -116,29 +119,44 @@ export class NetflixAdapter implements MediaFeaturesAdapter {
     return selectableTextTracks(snapshot?.tracks || []).map(toCaptionTrack);
   }
 
+  /**
+   * Netflix's own selection for this title. Its off track, one the menu does not list, or a forced-narrative track
+   * (Netflix selects one of those when the viewer has subtitles off) is none.
+   */
+  hostCaptionTrack(): string | null {
+    const snapshot = this.read();
+    const selected = selectCaptionTarget(snapshot?.tracks || [], snapshot?.selectedTrackId ?? null);
+    return selected && !selected.none && !selected.forced ? toCaptionTrack(selected).id : null;
+  }
+
+  /**
+   * Netflix applies a selection itself and may remember it, so only a change is sent. A track Netflix already shows
+   * is mirrored without a request; Off is not sent when the player merely resets or a mirrored track goes away.
+   */
   async activateCaptionTrack(id: string | null): Promise<CaptionActivationResult> {
+    const snapshot = this.read();
     if (id != null) {
-      const snapshot = this.read();
       if (snapshot?.captions === false) return { status: 'failed', delivery: 'none', cues: [] };
       const target = selectCaptionTarget(snapshot?.tracks || [], bareTrackId(id));
       if (!target || target.none) return { status: 'failed', delivery: 'none', cues: [] };
-      let ok = false;
-      try {
-        ok = await requestNetflixHostCaption(target.id, window, NETFLIX_CAPTION_ACK_TIMEOUT_MS, snapshot?.videoId);
-      } catch {
-        ok = false;
-      }
-      if (!ok) return { status: 'failed', delivery: 'none', cues: [] };
+      const shown = target.id === snapshot?.selectedTrackId;
+      this.mirrored = shown ? { videoId: snapshot?.videoId, trackId: target.id } : null;
+      if (!shown && !await this.request(target.id, snapshot?.videoId)) return { status: 'failed', delivery: 'none', cues: [] };
       return { status: 'active', delivery: 'host', cues: [] };
     }
-    let ok = false;
-    try {
-      ok = await requestNetflixHostCaption(null, window, NETFLIX_CAPTION_ACK_TIMEOUT_MS, this.read()?.videoId);
-    } catch {
-      ok = false;
-    }
-    if (!ok) return { status: 'failed', delivery: 'none', cues: [] };
+    const { mirrored } = this;
+    this.mirrored = null;
+    const gone = mirrored && (snapshot?.videoId !== mirrored.videoId || !selectCaptionTarget(snapshot?.tracks || [], mirrored.trackId));
+    if (!this.resetting && !gone && !await this.request(null, snapshot?.videoId)) return { status: 'failed', delivery: 'none', cues: [] };
     return { status: 'off', delivery: 'none', cues: [] };
+  }
+
+  private async request(trackId: string | null, videoId: string | undefined): Promise<boolean> {
+    try {
+      return await requestNetflixHostCaption(trackId, window, NETFLIX_CAPTION_ACK_TIMEOUT_MS, videoId);
+    } catch {
+      return false;
+    }
   }
 
   listAudioTracks() { return this.audio.list(); }
@@ -179,6 +197,10 @@ export class NetflixAdapter implements MediaFeaturesAdapter {
   }
 
   invalidate(): void {
+    this.mirrored = null;
+    // The controller clears captions in the same turn as a reset. That Off is not the viewer's.
+    this.resetting = true;
+    queueMicrotask(() => { this.resetting = false; });
     this.previewVideoId = null;
     this.previewCache.clear();
     this.audio.invalidate();

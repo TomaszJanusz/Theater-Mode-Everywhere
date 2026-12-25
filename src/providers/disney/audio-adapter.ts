@@ -92,9 +92,11 @@ export class DisneyAudioAdapter implements MediaFeaturesAdapter {
     return snapshot && { mediaId: snapshot.playId, tracks: disneyAudioTracks(snapshot.tracks), blocked: false, bindingId: snapshot.bindingId };
   }
 
-  /** The caption rendition Disney+ itself shows for the page's title now; null when none, or MAIN does not answer. */
-  nativeCaption(): DisneyNativeCaption | null {
-    return mediaProviderIntegrationEnabled('disney') ? this.snapshot()?.captions ?? null : null;
+  /** The caption rendition Disney+ itself shows for the page's title now; null when none, undefined when MAIN does not answer. */
+  nativeCaption(): DisneyNativeCaption | null | undefined {
+    if (!mediaProviderIntegrationEnabled('disney')) return null;
+    const snapshot = this.snapshot();
+    return snapshot ? snapshot.captions ?? null : undefined;
   }
 
   listAudioTracks(): AudioTrackList | null {
