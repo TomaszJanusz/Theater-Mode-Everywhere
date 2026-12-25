@@ -64,16 +64,18 @@ test('browser lanes run in the pinned CI image and keep the release path on apt 
   assert.doesNotMatch(release, /prebuilt|container:/);
 });
 
-test('Firefox smoke runs beside Chromium smoke, advisory only in its smoke step', () => {
+test('Firefox smoke runs beside Chromium smoke and blocks PRs and releases', () => {
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const release = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
   const job = name => ci.split(`\n  ${name}:\n`)[1].split(/\n {2}[\w-]+:\n/)[0];
   assert.doesNotMatch(job('smoke'), /smoke:firefox/);
   const firefox = job('smoke-firefox');
   assert.match(firefox, /needs: \[changes, image, build\]/);
   assert.match(firefox, /if: needs\.changes\.outputs\.run != 'false' && needs\.changes\.outputs\.firefox != 'false'/);
-  // Only the smoke step may fail without failing the job; setup and download failures still fail `check`.
-  assert.equal(firefox.match(/continue-on-error: true/g)?.length, 1);
-  assert.match(firefox.split('id: firefox-smoke\n')[1].split('- name:')[0], /continue-on-error: true/);
+  assert.match(firefox, /pnpm smoke:firefox/);
+  assert.doesNotMatch(firefox, /continue-on-error/);
+  assert.match(release, /pnpm smoke:firefox/);
+  assert.doesNotMatch(release, /continue-on-error/);
   const check = job('check');
   assert.match(check, /needs: \[[^\]]*\bsmoke-firefox\]/);
   assert.match(check, /for \(const name of \['browser-firefox', 'smoke-firefox'\]\)/);
