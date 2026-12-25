@@ -65,7 +65,7 @@ let captionMintInFlight: Promise<string | null> | null = null;
 const lastCaptionMintFailedAt = new Map<string, number>();
 let youtubeHeatmapHarvest: (YoutubeHeatmap & { videoId: string | null }) | null = null;
 const navigatedChapters = new WatchChapterMemory();
-/** The last in-app navigation's watch-next response; its owner renderer is current before the rendered page's is. */
+/** The last in-app navigation's watch-next response: its video's heatmap, and an owner newer than the rendered page's. */
 let navigatedWatch: unknown = null;
 let youtubeHarvestNotifyTimer = 0;
 
@@ -167,6 +167,12 @@ function heatmapForCurrentPage(playerRaw: unknown, expected: ExpectedVideo): You
   if (fromPlayer?.segments && youtubeHeatmapHarvestMatchesPage(pageId, playerId) && describesExpected(expected, playerId)) {
     rememberYoutubeHeatmap(fromPlayer, pageId || playerId);
     return heatmapPayload(fromPlayer);
+  }
+  // Later videos' data comes with their navigation. Only the video it names gets it, and it is not remembered:
+  // off a watch URL nothing would keep a remembered heatmap from another player, such as a channel's trailer.
+  if (pageId && youtubeWatchJsonVideoId(navigatedWatch) === pageId) {
+    const fromNavigation = findYoutubeHeatmapOnce(navigatedWatch, pageId);
+    if (fromNavigation?.segments) return heatmapPayload(fromNavigation);
   }
   if (
     youtubeHeatmapHarvest?.segments
@@ -854,7 +860,7 @@ export function installYoutubeMain(pageMedia: NonNullable<typeof fetchPageMedia>
   }, true);
 
   // In-app navigation hands over the page data it fetched; YouTube streams that get_watch body, so no harvest sees it.
-  // Captured, so the chapters and the channels are known before the publishes below read them.
+  // Captured, so the chapters, the channels and the heatmap are known before the publishes below read them.
   document.addEventListener('yt-navigate-finish', (event) => {
     const pageData = youtubeRecord((event as CustomEvent<unknown>).detail)?.response;
     navigatedChapters.remember(navigationChapters(pageData));
