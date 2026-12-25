@@ -79,14 +79,18 @@ jobs:
         env:
           STORYBOOK_BROWSER: firefox
 
+      # Both smokes have about twice their usual time: a hung one must end as a named step failure, with its result in
+      # the summary, before the job limit (on dev the smokes start about 25 minutes in).
       - name: Smoke Chromium
         id: chromium
         if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: xvfb-run --auto-servernum pnpm smoke:chromium
 
       - name: Smoke Firefox
         id: firefox
         if: ${{ !cancelled() }}
+        timeout-minutes: 2
         run: xvfb-run --auto-servernum pnpm smoke:firefox
 
       - name: Coverage summary
@@ -162,14 +166,18 @@ jobs:
         env:
           STORYBOOK_BROWSER: firefox
 
+      # Both smokes have about twice their usual time: a hung one must end as a named step failure, with its result in
+      # the summary, before the job limit (on dev the smokes start about 25 minutes in).
       - name: Smoke Chromium
         id: chromium
         if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: xvfb-run --auto-servernum pnpm smoke:chromium
 
       - name: Smoke Firefox
         id: firefox
         if: ${{ !cancelled() }}
+        timeout-minutes: 2
         run: xvfb-run --auto-servernum pnpm smoke:firefox
 
       - name: Coverage summary
