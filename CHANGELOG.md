@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A subtitle language you chose comes back in theater mode as soon as a video offers it, on every site, after a video that lacked it showed another language. If you have not chosen one, subtitles on Disney+ and Reddit follow the service when the next video starts, including the variant, such as English with sound descriptions, or Off. On Disney+, a video that starts before the player has reloaded keeps the previous subtitles.
 - Turning subtitles off and on again in theater mode brings back the exact track that was showing, such as Spanish (Spain) or English with sound descriptions, instead of the first track of that language. This applies to every site with several tracks in one language, including Netflix, Disney+ and YouTube. If the track is no longer offered, one in the same language is used as before.
 - When the extension updates while a video page is open in Chrome or another Chromium browser, the player in that page now asks you to reload it. The notice shows the first time you enter theater mode, and whenever you choose Extension settings, Customize shortcuts or the sleep timer, which did nothing there without saying why.
+- The NEW badge on the toolbar icon goes away when you open Update highlights. In rare cases it stayed on afterwards, until the browser started the extension's background again.
 
 ## [2.2.0] - 2026-12-22
 

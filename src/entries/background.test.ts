@@ -70,8 +70,11 @@ it('background broker accepts captions after safe redirects and cancels unsafe r
 type Details = { reason: string; previousVersion?: string };
 type Listener = (message: unknown, sender: object, reply: (value: unknown) => void) => boolean;
 
-/** The background over an in-memory profile: storage notifies `onChanged` like the browser, the badge records its text. */
-function profile(version: string, local: Record<string, unknown> = {}, sync: Record<string, unknown> = {}, code = bundle) {
+/**
+ * The background over an in-memory profile: storage notifies `onChanged` like the browser, the badge records its text.
+ * A read of the announcement alone takes its value at once and returns it after `answer`.
+ */
+function profile(version: string, local: Record<string, unknown> = {}, sync: Record<string, unknown> = {}, code = bundle, answer = async () => {}) {
   const storageListeners: Array<(changes: object, area: string) => void> = [];
   const badge = { text: '', color: '' };
   const badgeWaiters: Array<() => void> = [];
@@ -83,7 +86,9 @@ function profile(version: string, local: Record<string, unknown> = {}, sync: Rec
   const area = (name: string, data: Record<string, unknown>) => ({
     async get(keys: string | string[] | null) {
       if (keys === null) return { ...data };
-      return Object.fromEntries([keys].flat().filter(key => key in data).map(key => [key, data[key]]));
+      const read = Object.fromEntries([keys].flat().filter(key => key in data).map(key => [key, data[key]]));
+      if (keys === 'pendingUpdate') await answer();
+      return read;
     },
     async set(values: Record<string, unknown>) {
       const changes = Object.fromEntries(Object.entries(values).map(([key, newValue]) => [key, { oldValue: data[key], newValue }]));
@@ -169,6 +174,31 @@ it('restores the badge from the stored announcement when the worker starts and a
   const idle = profile('2.1.0', { pendingUpdate: { version: 'corrupt' } });
   await idle.startup();
   assert.equal(idle.badge.text, '');
+});
+
+it('keeps the badge of a change that arrives before the answer to an older read', async () => {
+  const pending = { version: '2.1.0', since: '2.0' };
+  const answers: Array<() => void> = [];
+  const held = () => new Promise<void>(resolve => { answers.push(resolve); });
+  const answerAll = async () => { answers.splice(0).forEach(resolve => resolve()); await new Promise(setImmediate); };
+
+  // Opening Update highlights wakes the background: the removal overtakes the read made at its start.
+  const woken = profile('2.1.0', { pendingUpdate: pending }, {}, bundle, held);
+  assert.equal(answers.length, 1, 'the start reads the announcement');
+  assert.deepEqual({ ...await woken.send({ action: 'acknowledge-update' }) as object }, { ok: true });
+  await answerAll();
+  assert.equal(woken.badge.text, '');
+
+  // The other way round, and a read made after the change still counts, as at browser start-up.
+  const announced = profile('2.1.0', {}, {}, bundle, held);
+  await announced.leave({ pendingUpdate: pending });
+  await answerAll();
+  assert.equal(announced.badge.text, 'NEW');
+  announced.badge.text = '';
+  const restored = announced.startup();
+  await answerAll();
+  await restored;
+  assert.equal(announced.badge.text, 'NEW');
 });
 
 it('clears the announcement and the badge for an acknowledgement from this extension only', async () => {
