@@ -82,6 +82,10 @@ describe('locale catalogs', () => {
     assert.equal(PLAYER_I18N_FALLBACKS.updateMenuLabel, english('updateMenuLabel'));
   });
 
+  it('keeps the extension update notice fallback identical to English', () => {
+    assert.equal(PLAYER_I18N_FALLBACKS.extensionUpdatedNotice, canonical.extensionUpdatedNotice.message);
+  });
+
   it('keeps the audio delay note fallback identical to English', () => {
     assert.equal(PLAYER_I18N_FALLBACKS.audioDelayNotice, canonical.audioDelayNotice.message.replace('$DELAY$', '$1'));
   });

@@ -36,11 +36,12 @@ const EXTENSION = `(() => {
   };
 })()`;
 
-/** The installed player's order: the extension API is there before the content script evaluates. */
-async function boot(frame: Page | Frame): Promise<void> {
+/** The installed player's order: the extension API is there before the content script evaluates; `installed: false` leaves it without an id. */
+async function boot(frame: Page | Frame, { installed = true } = {}): Promise<void> {
   const styles = playerStylesheets();
   await installChromeStub(frame, { sync: { keepControlsVisible: true }, local: {} });
   await frame.evaluate(EXTENSION);
+  if (!installed) await frame.evaluate('delete chrome.runtime.id');
   await frame.addScriptTag({ content: 'window.__name = fn => fn;' });
   await frame.addStyleTag({ content: styles.page });
   await frame.addScriptTag({ content: bundlePlayer() });
@@ -77,6 +78,16 @@ describe('a page whose extension was updated', () => {
       assert.deepEqual(await notices(page), []);
       await clickSettingsRow(page);
       assert.equal(await sent(page, 'open-options-page'), 1);
+      assert.deepEqual(await notices(page), []);
+    });
+
+    it(`says nothing on a page that never had the extension in ${engine}`, { timeout: 45_000 }, async t => {
+      const page = await open(t);
+      await serveFixture(page, FIXTURE, 'http://lost-extension.test/');
+      await boot(page, { installed: false });
+      await enterTheater(page);
+      assert.deepEqual(await notices(page), []);
+      await clickSettingsRow(page);
       assert.deepEqual(await notices(page), []);
     });
 
