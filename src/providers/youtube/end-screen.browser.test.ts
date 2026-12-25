@@ -144,9 +144,11 @@ describe('YouTube end tiles (recorded DOM fixture, not live host evidence)', () 
       const link = page.locator('.theater-end-screen-tile').first();
       assert.equal(await link.getAttribute('href'), extracted[0].href);
       assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
-      // The new tab is proven by its request, not its `page` event: headless Chromium can commit a background tab's
-      // first navigation without reporting it, and Playwright then never emits that tab or its URL. This page's own
-      // route (`serveFixture`) takes its whole origin, so only another tab's request reaches the context route.
+      // The new tab is proven by its request and the `response` this route gives it. Not by its `page` or
+      // `requestfinished` event: when a new tab commits while DevTools is still attaching, headless Chromium drops what
+      // the tab's renderer reports (Page.frameNavigated, Network.loadingFinished) and Playwright never emits them; the
+      // request and response come from the browser process. This page's own route (`serveFixture`) takes its whole
+      // origin, so only another tab's request reaches the context route.
       const opened: string[] = [];
       await context.route('https://www.youtube.com/**', route => {
         opened.push(route.request().url());
@@ -154,20 +156,20 @@ describe('YouTube end tiles (recorded DOM fixture, not live host evidence)', () 
       });
       for (const options of [{ modifiers: ['ControlOrMeta'] }, { button: 'middle' }] satisfies Array<Parameters<typeof link.click>[0]>) {
         opened.length = 0;
-        await Promise.all([context.waitForEvent('requestfinished', request => request.url() === extracted[0].href), link.click(options)]);
+        await Promise.all([context.waitForEvent('response', response => response.url() === extracted[0].href), link.click(options)]);
         assert.deepEqual(opened, [extracted[0].href], `${JSON.stringify(options)} opens the link in another tab`);
         assert.equal(page.url(), url, `${JSON.stringify(options)} leaves the page`);
         assert.equal(await page.locator('.theater-end-screen-tile').count(), 3);
       }
       // The channel opens in another tab on a plain click; the video does not open and the tiles stay.
       opened.length = 0;
-      await Promise.all([context.waitForEvent('requestfinished', request => request.url() === CHANNEL_URL), channelLinks.first().click()]);
+      await Promise.all([context.waitForEvent('response', response => response.url() === CHANNEL_URL), channelLinks.first().click()]);
       assert.deepEqual(opened, [CHANNEL_URL], 'the channel link opens the channel in another tab');
       assert.equal(page.url(), url, 'the channel link leaves the video page and theater in place');
       assert.equal(await page.locator('.theater-end-screen-tile').count(), 3);
       opened.length = 0;
       await channelLinks.first().focus();
-      await Promise.all([context.waitForEvent('requestfinished', request => request.url() === CHANNEL_URL), page.keyboard.press('Enter')]);
+      await Promise.all([context.waitForEvent('response', response => response.url() === CHANNEL_URL), page.keyboard.press('Enter')]);
       assert.deepEqual(opened, [CHANNEL_URL], 'Enter on the channel link opens it the same way');
       assert.equal(page.url(), url);
       for (const other of context.pages()) if (other !== page) await other.close();
