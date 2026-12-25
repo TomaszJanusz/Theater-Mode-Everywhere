@@ -65,9 +65,14 @@ test('waits that would pass on a promise are rejected in tests and in the smoke 
     return result.stdout + result.stderr;
   };
   for (const file of ['wait.browser.test.ts', 'smoke.ts']) {
-    const lines = ['async () => ready()', 'async function () { return ready(); }', "'read().then(value => value)'"]
+    const lines = ['async () => ready()', 'async function () { return ready(); }', "'read().then(value => value)'", "'async () => ready()'",
+      '`read().then(value => value === ${wanted})`', '`(async () => ready(${wanted}))()`']
       .map(predicate => `await page.waitForFunction(${predicate});`);
+    lines.push("await page['waitForFunction'](async () => ready());");
     assert.equal(lint(file, `${lines.join('\n')}\n`).match(/does not await a promise/g)?.length, lines.length, file);
-    assert.equal(lint(file, "await page.waitForFunction(() => ready());\nawait page.waitForFunction('ready()');\n"), '', file);
+    const polls = ['() => ready()', "'ready()'", `'document.querySelector("script[async]")'`,
+      '`(() => { if (window.last === ${wanted}) return true; void read().then(value => { window.last = value; }); return false; })()`']
+      .map(predicate => `await page.waitForFunction(${predicate});`);
+    assert.equal(lint(file, `${polls.join('\n')}\n`), '', file);
   }
 });

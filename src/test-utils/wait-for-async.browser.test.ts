@@ -25,6 +25,7 @@ for (const engine of testEngines()) describe(`${engine} waitForAsync`, () => {
     assert.equal(settled, false, 'false answers keep it waiting');
     await page.evaluate(() => { (window as unknown as Probe).value = 7; });
     await wait;
+    assert.deepEqual(await page.evaluate(() => Object.keys(window).filter(key => key.startsWith('__asyncWait'))), [], 'nothing stays in the page');
   });
 
   it('times out while the condition never holds and passes on a rejection', async t => {

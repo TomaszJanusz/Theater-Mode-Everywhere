@@ -17,7 +17,9 @@ export async function waitForAsync<Arg = undefined>(
   // Set up once and polled by a function: extension pages forbid the eval that each poll of a string would need.
   await page.evaluate(`(() => {
     let met = false, asking = false, failure;
-    window[${JSON.stringify(key)}] = () => {
+    const key = ${JSON.stringify(key)};
+    window[key] = () => {
+      if (failure || met) delete window[key];
       if (failure) throw failure;
       if (!met && !asking) {
         asking = true;

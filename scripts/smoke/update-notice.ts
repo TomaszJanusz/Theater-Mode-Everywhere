@@ -5,6 +5,7 @@ import path from 'node:path';
 import { waitForAsync } from '../../src/test-utils/wait-for-async';
 import { PENDING_UPDATE_KEY } from '../../src/update-notice';
 
+import { closeInstallSetup } from './first-run-setup';
 import { extensionWorker, fail, timeScenario, waitForPlayer, type BrowserContext, type ExtensionBackground, type Page } from './helpers';
 
 const PENDING = { version: '2.1.0', since: '2.0' };
@@ -21,7 +22,11 @@ async function settled(probe: Probe, announced: boolean, what: string): Promise<
   const args = { key: PENDING_UPDATE_KEY, announced };
   if ('waitForFunction' in probe) {
     await waitForAsync(probe, async ({ key, announced }) => (key in await chrome.storage.local.get(key)) === announced
-      && await chrome.action.getBadgeText({}) === (announced ? 'NEW' : ''), args).catch(() => fail(`${what}: the announcement or badge did not follow`));
+      && await chrome.action.getBadgeText({}) === (announced ? 'NEW' : ''), args).catch(async (cause: unknown) => {
+      const state = await probe.evaluate(async key => ({ stored: await chrome.storage.local.get(key), badge: await chrome.action.getBadgeText({}) }), PENDING_UPDATE_KEY)
+        .catch((error: unknown) => `unreadable: ${String(error)}`);
+      throw new Error(`${what}: the announcement or badge did not follow, the page reads ${JSON.stringify(state)}`, { cause });
+    });
     return;
   }
   // Callbacks stay anonymous: tsx names named ones through a `__name` helper the background does not have.
@@ -153,6 +158,9 @@ export async function assertBadgeAfterRestart(
     let context: BrowserContext | null = null;
     try {
       context = await launchExtension(profile, unpackedDir);
+      // The setup tab is the install's last step, long after the background's first read of the announcement. Writing
+      // while that read is in flight is another case: its late answer can overwrite the badge of the newer change.
+      await closeInstallSetup(context);
       await (await extensionWorker(context)).evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), { key: PENDING_UPDATE_KEY, value: PENDING });
       await settled(await probe(context), true, 'An announced update');
       await context.close();
