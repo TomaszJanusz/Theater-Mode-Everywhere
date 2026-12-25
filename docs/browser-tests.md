@@ -157,7 +157,7 @@ in the extension.
   is aligned with the input (latency removed). The built-in ids are a voice alone and in
   rooms (`synthetic-dry`, `synthetic-wall`, `synthetic-room-0.3s`, `-0.8s`, `-1.5s`);
   speech an envelope can mistake (`synthetic-room-0.3s-short-words`, `-long-vowels`,
-  `-fast`, `-fast-pitched`); music without a voice (`synthetic-music-sustained`,
+  `-fast`, `-fast-pitched`, `-repeated`); music without a voice (`synthetic-music-sustained`,
   `-plucked`, `-accents`, `-accents-fast`, `synthetic-applause`); and a voice with
   music (`synthetic-room-0.8s-then-music`, `-cut-to-music`, `-under-music`).
 - **Rows:** what can be measured depends on what the material knows. A room built from

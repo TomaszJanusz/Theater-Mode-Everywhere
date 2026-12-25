@@ -53,6 +53,14 @@ function alone(seconds: number, length: number, period: number, next: () => numb
   return syllables;
 }
 
+/** One word of 0.2 s said again every `period` seconds, the same each time, as in "no, no, no". */
+function repeated(seconds: number, period: number): Syllable[] {
+  const word = { fricative: 0, voiced: 0.16, fall: 0.06, f0: 125, glide: 0.95, formants: [600, 1100] as [number, number], level: 1 };
+  const syllables: Syllable[] = [];
+  for (let start = 0.3; start + word.voiced + word.fall < seconds - 0.6; start += period) syllables.push({ start, ...word });
+  return syllables;
+}
+
 /** Mono, peak-normalised to 0.5. */
 export function syntheticVoice(seconds: number, seed = 11, pace = 1): Float32Array {
   const next = random(seed);
@@ -333,6 +341,8 @@ const ROOMS: Record<string, Built> = {
   'synthetic-room-0.3s-long-vowels': { label: 'Vowels held for 1.2 s, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => spoken(alone(seconds, 1.2, 2.4, random(23)), seconds, random(24)) },
   'synthetic-room-0.3s-fast': { label: 'Synthetic voice 1.6 times as fast at the same pitch, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => syntheticVoice(seconds, 11, 1.6) },
   'synthetic-room-0.3s-fast-pitched': { label: 'Synthetic voice played 1.6 times as fast, room RT60 0.3 s', response: SHORT_ROOM, voice: pitchedFast },
+  // Every saying is a real one, and each leaves an echo: the second is no echo of the first.
+  'synthetic-room-0.3s-repeated': { label: 'The same word said every 0.9 s, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => spoken(repeated(seconds, 0.9), seconds, random(25)) },
   'synthetic-music-sustained': { label: 'Sustained music, no voice', music: sustainedMusic, voiceShare: 0 },
   'synthetic-music-plucked': { label: 'Plucked and struck music, no voice', music: pluckedMusic, voiceShare: 0 },
   'synthetic-music-accents': { label: 'Chord accents of 180 ms every 1.6 s over sustained music, no voice', music: sustainedMusic, over: chordAccents(1.6), voiceShare: 0 },

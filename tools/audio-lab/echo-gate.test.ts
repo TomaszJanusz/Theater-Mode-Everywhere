@@ -104,6 +104,12 @@ const UNTOUCHED: Case[] = [
  * - A voice under music 2 dB louder than itself: -2.5 and -3.9 dB [-4.3 and -8.9]. The voice moves
  *   the level of such a mix too little to be found each time; what is given up in echo is kept in
  *   music, which loses 0.2 and 0.3 dB while the voice speaks [2.9 and 6.8 dB].
+ * The same word said again and again is not an echo of the first: no saying may be turned down, and
+ * the echo after them has to be. In brackets the values when the case was added (TME-289).
+ * - The word keeps its level, to 0.1 dB at every saying, and its ending loses 0.2 and 0.3 dB.
+ * - Its echo comes down by 5.1 and 6.3 dB over five sayings, but less each time: by 6.9 and 9.8 dB
+ *   after the first, 3.7 and 4.1 dB after the fifth. A syllable of the same shape as the last
+ *   adds nothing to how sure the DSP is of speech. This is a known gap, not a wanted value.
  * One case is given up. A word of 90 ms on its own (`synthetic-room-0.3s-short-words`) is over
  * before it can show that it holds its level, as a drum is; its echo passes [-3.9 and -4.8 dB].
  * Counting it would count every struck sound: the plucked music above would lose 1.4 and 1.5 dB.
@@ -112,6 +118,13 @@ const FOUND: Case[] = [
   { id: 'synthetic-room-0.3s-long-vowels', rows: { 'tail-level': { atMost: [-5.7, -8.5] } } },
   { id: 'synthetic-room-0.3s-fast', rows: { 'tail-level': { atMost: [-4.4, -6.1] } } },
   { id: 'synthetic-room-0.3s-fast-pitched', rows: { 'tail-level': { atMost: [-4.6, -6.5] } } },
+  {
+    id: 'synthetic-room-0.3s-repeated', seconds: 5, rows: {
+      'voice-level-direct': { atLeast: [-0.4 /* -0.03 */, -0.4 /* -0.04 */] },
+      'word-ending-level-direct': { atLeast: [-1 /* -0.20 */, -1.1 /* -0.28 */] },
+      'tail-level': { atMost: [-4.1 /* -5.05 */, -5.3 /* -6.33 */] }
+    }
+  },
   { id: 'synthetic-room-0.8s-under-music', rows: { 'tail-level': { atMost: [-1.5, -2.9] }, 'bed-level-speech': { atLeast: [-0.8, -0.9] } } }
 ];
 
