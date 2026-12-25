@@ -55,6 +55,8 @@ async function openPlayerMenu(page: Page): Promise<void> {
     await page.locator('video#player').click();
     await page.keyboard.press('t');
   }
+  // The controls hide after a while without input, and the storage waits take as long as the background needs.
+  await page.mouse.move(640, 300);
   await page.locator('.player-settings-btn').click();
   await page.locator('.theater-settings-menu').waitFor();
 }
