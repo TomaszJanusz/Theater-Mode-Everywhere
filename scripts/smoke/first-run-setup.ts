@@ -30,8 +30,9 @@ async function afterInstall(context: BrowserContext, worker: ExtensionBackground
 export async function closeInstallSetup(context: BrowserContext): Promise<void> {
   const worker = await extensionWorker(context);
   // Callbacks stay anonymous: tsx names named ones through a `__name` helper the background does not have.
-  const found = await worker.evaluate(page => new Promise<{ tabs: string[]; auto: unknown }>(resolve => {
+  const found = await worker.evaluate(page => new Promise<{ tabs: string[]; auto: unknown } | null>(resolve => {
     const state = { done: false };
+    AbortSignal.timeout(15_000).addEventListener('abort', () => { state.done = true; resolve(null); });
     const listeners: Array<() => Promise<void>> = [];
     listeners.push(async () => {
       const tabs = (await chrome.tabs.query({})).filter(tab => (tab.pendingUrl ?? tab.url ?? '').endsWith(page));
@@ -44,6 +45,7 @@ export async function closeInstallSetup(context: BrowserContext): Promise<void> 
     chrome.tabs.onUpdated.addListener(listeners[0]);
     void listeners[0]();
   }), SETUP_PAGE);
+  if (!found) fail('A fresh install did not open Settings at the setup and let it close within 15 s');
   if (found.tabs.length !== 1) fail(`A fresh install opened ${JSON.stringify(found.tabs)}`);
   if (found.auto !== false) fail(`A fresh install stored AutoTheater as ${JSON.stringify(found.auto)}`);
 }

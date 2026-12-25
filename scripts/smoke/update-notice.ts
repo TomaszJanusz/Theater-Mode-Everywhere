@@ -5,6 +5,7 @@ import path from 'node:path';
 import { waitForAsync } from '../../src/test-utils/wait-for-async';
 import { PENDING_UPDATE_KEY } from '../../src/update-notice';
 
+import { closeInstallSetup } from './first-run-setup';
 import { extensionWorker, fail, timeScenario, waitForPlayer, type BrowserContext, type ExtensionBackground, type Page } from './helpers';
 
 const PENDING = { version: '2.1.0', since: '2.0' };
@@ -159,6 +160,8 @@ export async function assertBadgeAfterRestart(
       context = await launchExtension(profile, unpackedDir);
       await (await extensionWorker(context)).evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), { key: PENDING_UPDATE_KEY, value: PENDING });
       await settled(await probe(context), true, 'An announced update');
+      // Closed before its install has finished, the profile would count as fresh again and the restart open the setup.
+      await closeInstallSetup(context);
       await context.close();
       context = await launchExtension(profile, unpackedDir);
       await settled(await probe(context), true, 'After a browser restart');
