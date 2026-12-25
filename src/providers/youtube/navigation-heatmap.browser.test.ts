@@ -9,7 +9,7 @@ import { sharedTestBrowser } from '../../test-utils/test-browser';
 import { testEngines } from '../../test-utils/test-engines';
 
 const bundle = bundleModules([
-  "export { installYoutubeMain } from './providers/youtube/player-main';",
+  "export { harvestYoutubeHeatmapJson, installYoutubeMain } from './providers/youtube/player-main';",
   "export { fetchPageMedia } from './platform/page-fetch';"
 ], 'HeatmapTest');
 
@@ -107,10 +107,33 @@ for (const engine of testEngines()) {
   });
 
   withPage('a channel page\'s own player does not get the last video\'s heatmap', async page => {
-    await page.evaluate(() => { (window as unknown as { ytInitialData: unknown }).ytInitialData = {}; });
+    // Nothing was navigated yet: the page data still names the video the tab was opened on.
+    await open(page, '/@channel', PLAIN);
+    assert.deepEqual(await finish(page, {}), [], 'the directly loaded video');
     await open(page, `/watch?v=${VIDEO}`, VIDEO);
     assert.deepEqual(await finish(page, watchNext(VIDEO, 0.5)), [0.5, 0.5, 0.5]);
     await open(page, '/@channel', PLAIN);
-    assert.deepEqual(await finish(page, {}), []);
+    assert.deepEqual(await finish(page, {}), [], 'a video opened in-app');
+    await open(page, `/watch?v=${LANDING}`, LANDING);
+    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1], 'back on its own video the heatmap returns');
+  });
+
+  withPage('a channel page playing the last video keeps its heatmap', async page => {
+    await open(page, '/@channel', LANDING);
+    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1]);
+  });
+
+  withPage('a heatmap fetched on a channel page shows only for the video it names', async page => {
+    const fetched = (response: unknown): Promise<void> => page.evaluate(data => (window as unknown as {
+      HeatmapTest: { harvestYoutubeHeatmapJson(url: string, data: unknown): void };
+    }).HeatmapTest.harvestYoutubeHeatmapJson('https://www.youtube.com/youtubei/v1/next', data), response);
+    await open(page, '/@channel', PLAIN);
+    await fetched({ frameworkUpdates: watchNext('', 0.9).frameworkUpdates });
+    assert.deepEqual(await finish(page, {}), [], 'on the channel page');
+    await open(page, `/watch?v=${VIDEO}`, VIDEO);
+    assert.deepEqual(await finish(page, watchNext(VIDEO)), [], 'on the next video');
+    await open(page, '/@channel', PLAIN);
+    await fetched(watchNext(PLAIN, 0.7));
+    assert.deepEqual(await finish(page, {}), [0.7, 0.7, 0.7], 'a response naming the playing video counts');
   });
 }

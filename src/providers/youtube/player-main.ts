@@ -152,8 +152,11 @@ function findYoutubeHeatmapOnce(root: unknown, pageId: string | null): YoutubeHe
   return found;
 }
 
-function heatmapForCurrentPage(playerRaw: unknown, expected: ExpectedVideo): YoutubeHeatmap | undefined {
-  dropStaleYoutubeHeatmapHarvest(expected);
+function heatmapForCurrentPage(playerRaw: unknown, page: ExpectedVideo): YoutubeHeatmap | undefined {
+  dropStaleYoutubeHeatmapHarvest(page);
+  // Off a watch URL the player names the video, such as a channel's trailer, and only data naming it too may
+  // describe it: ytInitialData and a remembered heatmap outlive the video they came with.
+  const expected = page.id ? page : { id: youtubeResponseVideoId(playerRaw), strict: true };
   const pageId = expected.id;
   const win = window as Window & { ytInitialData?: unknown };
   const fromInitial = findYoutubeHeatmapOnce(win.ytInitialData, pageId);
@@ -168,8 +171,7 @@ function heatmapForCurrentPage(playerRaw: unknown, expected: ExpectedVideo): You
     rememberYoutubeHeatmap(fromPlayer, pageId || playerId);
     return heatmapPayload(fromPlayer);
   }
-  // Later videos' data comes with their navigation. Only the video it names gets it, and it is not remembered:
-  // off a watch URL nothing would keep a remembered heatmap from another player, such as a channel's trailer.
+  // Later videos' data comes with their navigation. Only the video it names gets it.
   if (pageId && youtubeWatchJsonVideoId(navigatedWatch) === pageId) {
     const fromNavigation = findYoutubeHeatmapOnce(navigatedWatch, pageId);
     if (fromNavigation?.segments) return heatmapPayload(fromNavigation);
@@ -192,8 +194,9 @@ export function harvestYoutubeHeatmapJson(url: string, data: unknown): void {
   if (!found?.segments) return;
   const jsonId = youtubeWatchJsonVideoId(data);
   if (!youtubeHeatmapHarvestMatchesPage(pageId, jsonId) || !describesExpected(expected, jsonId)) return;
-  const changed = rememberYoutubeHeatmap(found, pageId || jsonId);
-  if (!changed) return;
+  const videoId = pageId || jsonId;
+  // Remembered without a video, it would pass for whichever one opens next.
+  if (!videoId || !rememberYoutubeHeatmap(found, videoId)) return;
   publishCurrentYoutubeSnapshot();
   notifyYoutubeHarvest();
 }
