@@ -71,8 +71,11 @@ test('waits that would pass on a promise are rejected in tests and in the smoke 
     lines.push("await page['waitForFunction'](async () => ready());");
     assert.equal(lint(file, `${lines.join('\n')}\n`).match(/does not await a promise/g)?.length, lines.length, file);
     const polls = ['() => ready()', "'ready()'", `'document.querySelector("script[async]")'`,
-      '`(() => { if (window.last === ${wanted}) return true; void read().then(value => { window.last = value; }); return false; })()`']
+      '`(() => { if (window.last === ${wanted}) return true; void read().then(value => { window.last = value; }); return false; })()`',
+      "'(() => { if (window.last) return true; void read().then(value => { window.last = value; }); return false; })()'"]
       .map(predicate => `await page.waitForFunction(${predicate});`);
+    // Only the predicate is judged, not the value it receives.
+    polls.push("await page.waitForFunction(name => ready(name), 'async');", 'await page.waitForFunction(name => ready(name), `read().then(${wanted})`);');
     assert.equal(lint(file, `${polls.join('\n')}\n`), '', file);
   }
 });

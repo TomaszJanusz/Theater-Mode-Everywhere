@@ -9,6 +9,7 @@ type AsyncWaits = Record<string, () => boolean>;
  * the promise an async predicate returns as a pass without awaiting it, so here each poll reads the predicate's last
  * answer and, once that came back false, asks again. A rejected predicate fails the wait.
  * The predicate runs in the page: like any page callback it sees only its own `arg`. It does not outlive a navigation.
+ * `arg` travels as JSON, unlike Playwright's: undefined properties are dropped, NaN becomes null and a Date a string.
  */
 export async function waitForAsync<Arg = undefined>(
   page: Page | Frame, predicate: (arg: Arg) => Promise<boolean>, arg?: Arg, options?: { timeout?: number }

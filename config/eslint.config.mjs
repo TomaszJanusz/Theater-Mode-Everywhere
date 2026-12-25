@@ -23,13 +23,14 @@ const budgetLevel = strict ? 'error' : 'warn';
 const htmlMessage = 'Use the safe DOM builder (src/localized-markup.ts: localizedMarkup) or textContent instead of HTML strings.';
 
 // Playwright takes the promise as a pass without awaiting it, so such a wait is over at once. Syntax only: a named
-// function that returns a promise passes unnoticed. In a template, `void` marks a poll that starts a read on purpose.
+// function that returns a promise passes unnoticed. In source text, `void` marks a poll that starts a read on purpose.
 const asyncWait = 'CallExpression:matches([callee.property.name="waitForFunction"], [callee.property.value="waitForFunction"])';
 const asyncWaits = [
-  '> :function.arguments[async=true]',
-  '> Literal.arguments[value=/^[\\s(]*async\\b|\\.then\\(/]',
-  '> TemplateLiteral.arguments > TemplateElement:first-child[value.raw=/^[\\s(]*async\\b/]',
-  '> TemplateLiteral.arguments:not(:has(TemplateElement[value.raw=/\\bvoid\\b/])) > TemplateElement[value.raw=/\\.then\\(/]',
+  '> :function.arguments:first-child[async=true]',
+  '> Literal.arguments:first-child[value=/^[\\s(]*async\\b/]',
+  '> Literal.arguments:first-child[value=/\\.then\\(/]:not([value=/\\bvoid\\b/])',
+  '> TemplateLiteral.arguments:first-child > TemplateElement:first-child[value.raw=/^[\\s(]*async\\b/]',
+  '> TemplateLiteral.arguments:first-child:not(:has(TemplateElement[value.raw=/\\bvoid\\b/])) > TemplateElement[value.raw=/\\.then\\(/]',
 ].map(predicate => ({
   selector: `${asyncWait} ${predicate}`,
   message: 'waitForFunction does not await a promise: use waitForAsync (src/test-utils/wait-for-async.ts).',
