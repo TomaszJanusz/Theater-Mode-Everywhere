@@ -49,14 +49,16 @@ async function open(test: TestContext, engine: 'chromium' | 'firefox', hive: { e
   }));
   await page.route(`${BASE}**`, route => {
     const pathname = new URL(route.request().url()).pathname;
+    // Each title has its own rendition files, so its tracks have their own ids.
+    const title = new URL(route.request().frame().url()).pathname.slice(-6);
     const polish = pathname.includes('_pl_') || pathname.endsWith('/pl.vtt');
     const cue = 'WEBVTT\n\n00:00:00.000 --> 00:59:00.000\n' + (polish ? 'Polish cue' : 'TME cue') + '\n';
     const media = (name: string) => `#EXTM3U\n#EXTINF:3600,\ntext/${name}.vtt\n`;
     const body = pathname.endsWith('una-ctr-all-test.m3u8')
       ? '#EXTM3U\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",FORCED=NO,URI="r/composite_en_NORMAL_test.m3u8"\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English SDH",LANGUAGE="en",FORCED=NO,CHARACTERISTICS="public.accessibility.describes-music-and-sound",URI="r/composite_en_SDH_test.m3u8"\n'
-        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Polish",LANGUAGE="pl",FORCED=NO,URI="r/composite_pl_NORMAL_test.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",FORCED=NO,URI="r/composite_en_NORMAL_' + title + '.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English SDH",LANGUAGE="en",FORCED=NO,CHARACTERISTICS="public.accessibility.describes-music-and-sound",URI="r/composite_en_SDH_' + title + '.m3u8"\n'
+        + '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Polish",LANGUAGE="pl",FORCED=NO,URI="r/composite_pl_NORMAL_' + title + '.m3u8"\n'
       : pathname.endsWith('.m3u8') ? media(polish ? 'pl' : 'en')
         : cue;
     // A Polish pick that cannot load stands in for a rendition the CDN refuses.
@@ -156,7 +158,8 @@ describe('Disney+ native captions and the TME subtitle menu', () => {
       const reload = () => page.evaluate(() => {
         for (const type of ['emptied', 'loadstart', 'loadedmetadata']) document.querySelector('video')!.dispatchEvent(new Event(type));
       });
-      // The page can move on before Hive reloads. Until then Hive cannot be read, and the caption it last showed stands.
+      // The page can move on before Hive reloads. Until then Hive cannot be read, and the caption it last showed stands,
+      // also after the Off the controller sends because the previous title's track is not in this list.
       const nextCue = page.waitForResponse(/\.vtt$/, { timeout: 10_000 });
       await navigate(1);
       await nextCue;

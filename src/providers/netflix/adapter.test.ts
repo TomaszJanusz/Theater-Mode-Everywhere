@@ -254,11 +254,16 @@ describe('Netflix selected subtitle track', () => {
     await show();
     host.open('2');
     await adapter.activateCaptionTrack(null);
+    host.open('1');
+    await show();
+    host.open('2');
+    // The next title lists a track with the same id.
+    host.publish('2', ENGLISH);
+    await adapter.activateCaptionTrack(null);
     adapter.invalidate();
     await adapter.activateCaptionTrack(null);
     assert.deepEqual(host.requests, [], 'a mirrored track, a withdrawn list, another title and a reset');
 
-    host.publish('2', ENGLISH);
     await show();
     await adapter.activateCaptionTrack(null);
     await adapter.activateCaptionTrack(`netflix:${POLISH}`);
