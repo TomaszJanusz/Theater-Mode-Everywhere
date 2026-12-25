@@ -16,6 +16,9 @@ export type AudioSelect = AudioRequest & { bindingId: string; trackId: string };
 export type AudioSnapshot = AudioRequest & { bindingId: string; list: AudioTrackList | null };
 export type AudioAck = AudioSelect & { ok: boolean };
 
+/** The `pageHref` of a request: origin and path. A changed query or hash is still the same title. */
+export const netflixAudioPage = (): string => window.location.origin + window.location.pathname;
+
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const token = (value: unknown): value is string => bounded(value, 80) && /^[\w:-]+$/.test(value);
 export const validTrackId = (value: unknown): value is string => bounded(value, 600) && value.length > 0;

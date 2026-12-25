@@ -200,11 +200,58 @@ describe('Netflix audio recorded-shape fixtures', { timeout: 60_000 }, () => {
       assert.equal(await outcome(page), false);
       assert.equal(await select(page, 'x', '12345'), false);
       await page.evaluate(`const video = document.querySelector('video');
-        for (const raw of [lastSelect, '{', JSON.stringify({ ...previousRequest, requestId: 'replay', mediaId: '54321' }), JSON.stringify({ ...previousRequest, requestId: 'replay', pageHref: location.href + '?old' })]) {
+        for (const raw of [lastSelect, '{', JSON.stringify({ ...previousRequest, requestId: 'replay', mediaId: '54321' }), JSON.stringify({ ...previousRequest, requestId: 'replay', pageHref: location.origin + '/watch/54321' })]) {
           video.dispatchEvent(new CustomEvent('${AUDIO_SELECT}', { bubbles: true, detail: raw }));
         }`);
       assert.deepEqual(await sets(page), [PL]);
       await page.evaluate('old = nf; old.complete(); adapter.dispose(); stopMain();');
+    });
+
+    it(`keeps a pending pick and its binding through query and hash changes in ${engine}`, async t => {
+      const page = await open(t, engine, browsers);
+      await page.evaluate(`window.saves = []; window.reports = [];
+        window.controller = new AudioTest.AudioTrackController({ preference: () => null, locales: () => ['en'], onChange() {}, onPreferenceChange: value => saves.push(value), onResult: value => reports.push(value) });
+        stopAudio(); controller.bind(adapter); window.binding = adapter.listAudioTracks().bindingId;
+        nf.mode = 'pending'; window.result = 'pending'; controller.select('${PL}').then(ok => { result = ok; }); void 0;`);
+      await page.waitForFunction('nf.sets.length === 1');
+      for (const url of ['?trackId=1', '?trackId=2#details', '/watch/12345']) {
+        await page.evaluate(`history.replaceState(null, '', ${JSON.stringify(url)}); nf.emit('loadedtracks');`);
+        assert.equal(await page.evaluate('adapter.listAudioTracks().bindingId === binding'), true, `same binding at ${url}`);
+        assert.equal(await page.evaluate('result'), 'pending', `pick survives ${url}`);
+      }
+      await page.evaluate('nf.complete()');
+      await page.waitForFunction('result !== "pending"');
+      assert.equal(await page.evaluate('result'), true);
+      assert.deepEqual(await page.evaluate('saves'), ['pl']);
+      assert.deepEqual(await page.evaluate('reports.map(report => [report.playing.track.id, "refused" in report])'), [[PL, false]]);
+      await page.evaluate('controller.dispose(); adapter.dispose(); stopMain();');
+    });
+
+    it(`confirms one auto-apply through query and hash changes and never repeats it in ${engine}`, async t => {
+      const page = await open(t, engine, browsers);
+      await page.evaluate(`window.reports = []; nf.mode = 'pending';
+        window.controller = new AudioTest.AudioTrackController({ preference: () => 'fr-CA', locales: () => ['en'], atVideoStart: () => true, onChange() {}, onResult: value => reports.push(value) });
+        stopAudio(); controller.bind(adapter);`);
+      await page.waitForFunction('nf.sets.length === 1');
+      await page.evaluate(`history.replaceState(null, '', '?trackId=1#details'); nf.emit('loadedtracks'); nf.complete();`);
+      await page.waitForFunction('reports.length === 1');
+      assert.equal(await page.evaluate('reports[0].playing.track.id'), FR);
+      await page.evaluate(`nf.choose(nf.tracks[0]); history.pushState(null, '', '?trackId=2'); nf.emit('loadedtracks');`);
+      assert.equal((await list(page))?.tracks.find(track => track.selected)?.id, EN, 'the host choice stays');
+      assert.deepEqual(await sets(page), [FR]);
+      await page.evaluate('controller.dispose(); adapter.dispose(); stopMain();');
+    });
+
+    it(`treats another path as a new identity, even for the same watch id, in ${engine}`, async t => {
+      const page = await open(t, engine, browsers);
+      const binding = (await list(page))?.bindingId;
+      await page.evaluate(`nf.mode = 'pending'`);
+      await begin(page);
+      await page.evaluate(`history.pushState(null, '', '/watch/12345/other'); nf.emit('loadedtracks'); nf.complete();`);
+      await page.waitForFunction('outcome !== "pending"');
+      assert.equal(await outcome(page), false, 'the earlier page\'s pick is stale');
+      assert.notEqual((await list(page))?.bindingId, binding);
+      await page.evaluate('adapter.dispose(); stopMain();');
     });
 
     it(`auto-applies once per title, saves only confirmed ordinary/original choices, and leaves native choices alone in ${engine}`, async t => {
