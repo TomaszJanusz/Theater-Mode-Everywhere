@@ -189,9 +189,10 @@ for (const engine of testEngines()) describe(`${engine} Twitch provider`, () => 
 
     // Back on the channel after its session ended: Twitch's list now names none.
     body = JSON.stringify({ data: { channel: { id: '1020349410', collaboration: null, __typename: 'Channel' } } });
-    await xhr(page, 'https://gql.twitch.tv/gql', 'blob');
     await page.evaluate(`history.pushState(null, '', '/tallemi_ella'); document.querySelector('.channel-info-content').innerHTML =
       '<div><a href="/tallemi_ella"><h1>タルレミエラ</h1></a></div>'`);
+    // Only after the navigation: MAIN drops a Blob read that a navigation overtakes.
+    await xhr(page, 'https://gql.twitch.tv/gql', 'blob');
     await waitForSnapshot(page, `twitch.channel === 'tallemi_ella' && !twitch.collaborators`);
     await page.evaluate('adapter.reload()');
     assert.deepEqual(await authors(), [['タルレミエラ', 'https://www.twitch.tv/tallemi_ella', false]]);
