@@ -11,11 +11,11 @@ import { assertSelfContainedBundles } from './bundle-integrity';
 import { ECHO_DSP_BINARY } from './echo-dsp';
 import { assertProviderSources, classicEntries, discoverDescriptors, isHostOnlySource, type ProviderDescriptor } from './provider-descriptors';
 
-/** Stateful runtime owners a provider entry must receive through its runtime's services, never bundle. */
 // Chat code that only the isolated world needs. The MAIN script must reach chat through
 // `chat/events` and `chat/url`, not the `chat` barrel, or the Twitch theme palette (~22 KB) ships to every host.
 const ISOLATED_ONLY_CHAT = /\/src\/chat\/(?:adapters\/|controller\.ts$|detect\.ts$)/;
-const RUNTIME_OWNERS = /\/src\/(?:providers\/(?:registry|runtime-registration)|media-features\/probe|platform\/(?:harvest-ownership|page-fetch))\.ts$/;
+/** Stateful runtime owners a provider entry must receive through its runtime's services, never bundle. */
+const RUNTIME_OWNERS = /\/src\/(?:providers\/(?:registry|runtime-registration|service-element-token)|media-features\/probe|platform\/(?:harvest-ownership|page-fetch))\.ts$/;
 // The Settings and popup message table (~13 KB). Content scripts translate through `ui/messages` and the shared fallbacks.
 const EXTENSION_PAGE_I18N = /\/src\/i18n\.ts$/;
 

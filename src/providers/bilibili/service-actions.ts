@@ -13,9 +13,9 @@ import { bilibiliVideoIdentity } from './watch-playback';
 const CONFIRM = '.bpx-player-toast-row.bpx-player-toast-unfold .bpx-player-toast-confirm';
 const SKIP_CONFIRMATIONS = new Set(['不跳过', '仍然跳过', '不跳過', '仍然跳過']);
 
-/** A registered provider passes the runtime's lent `serviceElementToken` as `elementToken` rather than bundling a second counter. */
+/** `elementToken` is the runtime's lent `serviceElementToken`. */
 export function createBilibiliServiceActions(
-  hooks: NativeServiceActionHooks & { elementToken?: (element: Element) => number; label?: (key: 'nextVideo') => string } = {}
+  hooks: NativeServiceActionHooks & { elementToken: (element: Element) => number; label?: (key: 'nextVideo') => string }
 ) {
   const doc = hooks.document ?? document;
   const enabled = hooks.enabled ?? (() => mediaProviderIntegrationEnabled('bilibili'));

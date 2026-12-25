@@ -9,7 +9,7 @@ import type { createWorldMessage } from '../../protocol/world-messages';
 import { sharedEngineBrowsers } from '../../test-utils/engine-browsers';
 import { bundleModules } from '../../test-utils/player-boot';
 import { testEngines } from '../../test-utils/test-engines';
-import type { serviceElementToken } from '../native-service-actions';
+import type { serviceElementToken } from '../service-element-token';
 
 import type { SoopAdapter } from './adapter';
 import type { createSoopServiceActions } from './service-actions';
@@ -18,7 +18,7 @@ import type { soopWatchPlayback } from './watch-playback';
 const bundle = bundleModules([
   "export { exposeFixtureRuntime } from './test-utils/provider-runtime';",
   "export { requestPageFetch } from './media-features/probe';",
-  "export { serviceElementToken } from './providers/native-service-actions';",
+  "export { serviceElementToken } from './providers/service-element-token';",
   "export { SoopAdapter } from './providers/soop/adapter';",
   "export { createSoopServiceActions } from './providers/soop/service-actions';",
   "export { soopWatchPlayback } from './providers/soop/watch-playback';",
