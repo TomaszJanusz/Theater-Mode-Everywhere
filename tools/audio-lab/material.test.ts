@@ -65,7 +65,7 @@ describe('audio lab: material', () => {
   it('builds the built-in rooms the same way every time, parts adding up to the mix', () => {
     assert.deepEqual(SYNTHETIC_IDS, [
       'synthetic-dry', 'synthetic-wall', 'synthetic-room-0.3s', 'synthetic-room-0.8s', 'synthetic-room-1.5s',
-      'synthetic-room-0.3s-short-words', 'synthetic-room-0.3s-long-vowels', 'synthetic-room-0.3s-fast', 'synthetic-room-0.3s-fast-pitched',
+      'synthetic-room-0.3s-short-words', 'synthetic-room-0.3s-long-vowels', 'synthetic-room-0.3s-fast', 'synthetic-room-0.3s-fast-pitched', 'synthetic-room-0.3s-repeated',
       'synthetic-music-sustained', 'synthetic-music-plucked', 'synthetic-music-accents', 'synthetic-music-accents-fast', 'synthetic-applause',
       'synthetic-room-0.8s-then-music', 'synthetic-room-0.8s-cut-to-music', 'synthetic-room-0.8s-under-music'
     ]);
@@ -126,6 +126,20 @@ describe('audio lab: material', () => {
     // The same phrases 1.6 times as fast: as many again fit into the clip, at the same pitch or a higher one.
     const [plain, fast, pitched] = ['synthetic-room-0.3s', 'synthetic-room-0.3s-fast', 'synthetic-room-0.3s-fast-pitched'].map(id => stretches(id).length);
     assert.ok(fast > 1.3 * plain && pitched > 1.3 * plain, `${plain}, ${fast} and ${pitched} phrases`);
+  });
+
+  it('says the same word again and again, with silence between and an echo after each', () => {
+    const { dry: voice, room } = syntheticMaterial('synthetic-room-0.3s-repeated', 5);
+    assert.ok(voice && room);
+    const period = 0.9 * 48000;
+    const said = (samples: Float32Array, index: number, from: number, to: number) => samples.slice(Math.round((0.3 + from) * 48000) + index * period, Math.round((0.3 + to) * 48000) + index * period);
+    const first = said(voice, 0, 0, 0.25);
+    for (const index of [1, 2, 3, 4]) {
+      assert.ok(errorDb(said(voice, index, 0, 0.25), first) < -100, `saying ${index + 1} is the first one again`);
+      assert.equal(energy(said(voice, index - 1, 0.25, 0.85)), 0, `silence before saying ${index + 1}`);
+    }
+    const echoes = [0, 1, 2, 3, 4].map(index => energy(said(room.parts[4].channels[0], index, 0.27, 0.52)));
+    assert.ok(echoes[0] > 0 && echoes.every(echo => Math.abs(10 * Math.log10(echo / echoes[0])) < 0.1), `the same late reverb after every saying: ${echoes.join(', ')}`);
   });
 
   it('strikes chord accents 8 dB over the music they are played on, and claps without a voice', () => {
