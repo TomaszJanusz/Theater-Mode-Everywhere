@@ -23,6 +23,10 @@ const SOUNDS = `
     audio.src = window.tone(seconds);
     document.body.append(audio);
     return audio;
+  };
+  // Records the outcome instead of returning the promise: without an audio server these never settle in Firefox.
+  window.reportSound = starts => {
+    Promise.all(starts).then(() => 'started', String).then(outcome => { document.documentElement.dataset.smokeSound = outcome; });
   };`;
 
 // The tab behind: music and a call.
@@ -36,14 +40,22 @@ const BEHIND = `${SOUNDS}
   call.srcObject = stream.stream;
   document.body.append(call);
   music.loop = true;
-  Promise.all([audioContext.resume(), music.play(), call.play()])`;
+  window.reportSound([audioContext.resume(), music.play(), call.play()])`;
 
 // The tab in front: a 4 s sound starts it, and a long track follows as the sound ends, with no silence between.
 const FRONT = `${SOUNDS}
   const chime = window.sound('chime', 4), lead = window.sound('lead', 30);
   lead.loop = true;
   chime.addEventListener('ended', () => lead.play(), { once: true });
-  chime.play()`;
+  window.reportSound([chime.play()])`;
+
+async function startSound(page: Page, source: string, tab: string): Promise<void> {
+  await page.evaluate(source);
+  const outcome = await page.waitForFunction('document.documentElement.dataset.smokeSound', undefined, { timeout: 15_000 })
+    .catch(() => fail(`No audio output: the sound in the tab ${tab} did not start within 15 s. Check that the audio server (PulseAudio in CI) is running.`));
+  const value = await outcome.jsonValue();
+  if (value !== 'started') fail(`The sound in the tab ${tab} could not start: ${value}`);
+}
 
 type Signals = { pauseSmoke?: Array<(tabId: number, info: chrome.tabs.TabChangeInfo) => void> };
 
@@ -78,7 +90,7 @@ export async function assertPauseOtherTabs(context: BrowserContext, origin: stri
       const behind = await context.newPage();
       tabs.push(behind);
       await behind.goto(`${origin}/behind`, { waitUntil: 'domcontentloaded' });
-      await behind.evaluate(BEHIND);
+      await startSound(behind, BEHIND, 'behind');
       const hook = await behind.waitForFunction('document.documentElement.dataset.smokeAudible', undefined, { timeout: 20_000 })
         .catch(() => fail('The browser never reported the tab behind as playing sound.'));
       if (await hook.jsonValue() !== 'function') fail('The content script lends no hostPlayback: a video in theater mode would not pause through its provider.');
@@ -86,7 +98,7 @@ export async function assertPauseOtherTabs(context: BrowserContext, origin: stri
       const front = await context.newPage();
       tabs.push(front);
       await front.goto(`${origin}/front`, { waitUntil: 'domcontentloaded' });
-      await front.evaluate(FRONT);
+      await startSound(front, FRONT, 'in front');
       // Two seconds into the 4 s sound the browser has long reported the tab audible, and the track is two seconds away.
       await front.waitForFunction('document.getElementById("chime").currentTime > 2', undefined, { timeout: 20_000 })
         .catch(() => fail('The short sound in front never played.'));
