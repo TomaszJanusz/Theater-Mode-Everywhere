@@ -138,7 +138,8 @@ describe('audio lab: material', () => {
       assert.ok(errorDb(said(voice, index, 0, 0.25), first) < -100, `saying ${index + 1} is the first one again`);
       assert.equal(energy(said(voice, index - 1, 0.25, 0.85)), 0, `silence before saying ${index + 1}`);
     }
-    assert.ok(energy(said(room.parts[4].channels[0], 0, 0.27, 0.52)) > 0, 'late reverb after the first saying');
+    const echoes = [0, 1, 2, 3, 4].map(index => energy(said(room.parts[4].channels[0], index, 0.27, 0.52)));
+    assert.ok(echoes[0] > 0 && echoes.every(echo => Math.abs(10 * Math.log10(echo / echoes[0])) < 0.1), `the same late reverb after every saying: ${echoes.join(', ')}`);
   });
 
   it('strikes chord accents 8 dB over the music they are played on, and claps without a voice', () => {

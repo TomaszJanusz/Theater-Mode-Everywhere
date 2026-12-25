@@ -341,8 +341,8 @@ const ROOMS: Record<string, Built> = {
   'synthetic-room-0.3s-long-vowels': { label: 'Vowels held for 1.2 s, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => spoken(alone(seconds, 1.2, 2.4, random(23)), seconds, random(24)) },
   'synthetic-room-0.3s-fast': { label: 'Synthetic voice 1.6 times as fast at the same pitch, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => syntheticVoice(seconds, 11, 1.6) },
   'synthetic-room-0.3s-fast-pitched': { label: 'Synthetic voice played 1.6 times as fast, room RT60 0.3 s', response: SHORT_ROOM, voice: pitchedFast },
-  // Every saying is a real one, and each leaves an echo: the second is no echo of the first.
-  'synthetic-room-0.3s-repeated': { label: 'The same word said every 0.9 s, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => spoken(repeated(seconds, 0.9), seconds, random(25)) },
+  // Every saying is a real one, and each leaves an echo: the second is no echo of the first. The word has no fricative, so it draws no noise.
+  'synthetic-room-0.3s-repeated': { label: 'The same word said every 0.9 s, room RT60 0.3 s', response: SHORT_ROOM, voice: seconds => spoken(repeated(seconds, 0.9), seconds, () => 0) },
   'synthetic-music-sustained': { label: 'Sustained music, no voice', music: sustainedMusic, voiceShare: 0 },
   'synthetic-music-plucked': { label: 'Plucked and struck music, no voice', music: pluckedMusic, voiceShare: 0 },
   'synthetic-music-accents': { label: 'Chord accents of 180 ms every 1.6 s over sustained music, no voice', music: sustainedMusic, over: chordAccents(1.6), voiceShare: 0 },
