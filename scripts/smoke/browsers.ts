@@ -102,6 +102,9 @@ async function smokeSharedChromium(origin: string, unpackedDir: string, scenario
 
     const page = context.pages()[0] || await context.newPage();
     if (process.env.THEATER_SMOKE_PROVIDERS_ONLY === '1') {
+      // The full run reaches the providers after assertAutoTheater has removed the AutoTheater-off value that the install
+      // stores. Remove it here too: with it present, a scenario that restores saved settings writes once more than its budget.
+      await worker.evaluate(() => chrome.storage.sync.remove('autoEnterTheater'));
       await runProviderScenarios(page, context);
       return false;
     }
