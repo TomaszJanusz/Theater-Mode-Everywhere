@@ -15,6 +15,7 @@
       "includeSubdomains": false
     }
   ],
+  "home": "https://www.youtube.com/",
   "entries": {
     "isolated": {
       "file": "isolated.ts",

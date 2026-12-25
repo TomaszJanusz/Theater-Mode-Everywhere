@@ -56,7 +56,8 @@ export const PROVIDER_CATALOG = [
         "domain": "patreon.com",
         "includeSubdomains": true
       }
-    ]
+    ],
+    "home": "https://www.patreon.com/"
   },
   {
     "id": "reddit",
@@ -162,7 +163,8 @@ export const PROVIDER_CATALOG = [
         "domain": "vimeo.com",
         "includeSubdomains": true
       }
-    ]
+    ],
+    "home": "https://vimeo.com/"
   },
   {
     "id": "youtube",
@@ -179,7 +181,8 @@ export const PROVIDER_CATALOG = [
         "domain": "youtu.be",
         "includeSubdomains": false
       }
-    ]
+    ],
+    "home": "https://www.youtube.com/"
   }
 ] as const;
 

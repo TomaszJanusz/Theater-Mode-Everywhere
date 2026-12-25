@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
+import { PROVIDER_CATALOG } from '../providers/catalog';
 import { descriptorHomeUrl } from '../providers/descriptor-hosts';
 
 import { serviceHomeUrl } from './service-home';
@@ -27,4 +28,20 @@ it('uses the declared Viki home before origin fallback, even without runtime reg
     assert.equal(serviceHomeUrl(`https://${host}/videos/123v`), 'https://www.viki.com/');
   }
   assert.equal(serviceHomeUrl('https://viki.com.evil.test/videos/123v'), 'https://viki.com.evil.test/');
+});
+
+it('takes the YouTube, Vimeo and Patreon homes from their descriptors on every declared host', () => {
+  for (const [id, home, hosts] of [
+    ['youtube', 'https://www.youtube.com/', ['www.youtube.com', 'm.youtube.com', 'www.youtube-nocookie.com', 'youtu.be']],
+    ['vimeo', 'https://vimeo.com/', ['vimeo.com', 'www.vimeo.com', 'player.vimeo.com']],
+    ['patreon', 'https://www.patreon.com/', ['patreon.com', 'www.patreon.com', 'creator.patreon.com']],
+  ] as const) {
+    const declared = PROVIDER_CATALOG.filter(item => item.id === id);
+    for (const host of hosts) {
+      assert.equal(descriptorHomeUrl(declared, host), home, host);
+      assert.equal(serviceHomeUrl(`https://${host}/item/1`), home, host);
+    }
+  }
+  assert.equal(serviceHomeUrl('https://www.youtu.be/abc'), 'https://www.youtu.be/');
+  assert.equal(serviceHomeUrl('https://patreon.com.evil.test/posts/1'), 'https://patreon.com.evil.test/');
 });
