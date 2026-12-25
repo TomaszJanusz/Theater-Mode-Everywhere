@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - YouTube and other supported services keep working when a script on the page locks the browser function they load data with (`fetch`). The extension's hook then left that function missing, even with the site on the exclusion list; on YouTube, search, opening another video and captions stopped working, and it could say you're offline.
 - In the Raised layout, video wider than about 2:1 (such as 2.35:1 films) no longer goes to the top above a tall black bar. It moves up at most until two subtitle lines at your chosen size fit below it, so a tall letterbox stays split evenly around the picture. When two lines don't fit (large subtitles in a small window), it is raised fully as before. 16:9, 1.85:1 and taller video is unchanged.
+- With Rich Theater Experience on, YouTube's Most Replayed heatmap shows in theater mode on videos opened from another YouTube page, such as Home, search, a recommendation or autoplay. Before, only a video loaded directly had it. A video without Most Replayed data shows none.
 
 ## [2.2.0] - 2026-12-22
 
