@@ -28,7 +28,7 @@ const bundle = bundleModules([
  * returning nothing. A switch reloads the media about 1 s later (emptied, loadstart, the element's
  * `currentTime` restarting on a new timeline while Hive's playhead keeps the content position),
  * reports the track about 1.5 s after the call and resumes playback if Hive believes it is playing.
- * Its time advances only when the test steps it.
+ * Its time is its own and advances only when the test steps it, never with the wall clock.
  */
 const fakeHive = `(() => {
   const web = document.querySelector('disney-web-player');
@@ -36,7 +36,7 @@ const fakeHive = `(() => {
   const track = (id, name, language, title, describes = false) => ({ id, name, language, hasDescribesVideo: describes, hasDialogueEnhancement: false, isSelected: false, displayName: { title } });
   const all = [track(1, 'English', 'en', 'English'), track(14, 'Polish', 'pl', 'Polski'), track(7, 'Spanish', 'es-419', 'Español (Latinoamérica)'),
     track(21, 'English', 'en', 'English', true), track(30, 'German', 'de', 'Deutsch')];
-  const hive = window.__hive = { tracks: [], selected: null, state: 'playing', paused: false, currentTime: 32, playheadMs: 32_000, sets: [], pauses: 0, reloads: 0, reloadAfter: 1_000, history: [], listeners: new Set(), timecodes: new Set(), all, step() {} };
+  const hive = window.__hive = { tracks: [], selected: null, state: 'playing', paused: false, currentTime: 32, playheadMs: 32_000, sets: [], pauses: 0, reloads: 0, reloadAfter: 1_000, history: [], listeners: new Set(), timecodes: new Set(), all, now: 0, step() {} };
   let storeState = { player: { extensions: { audio: { tracks: [] } } } };
   const dispatch = () => {
     storeState = { player: { extensions: { audio: { tracks: hive.tracks, selected: hive.selected && hive.selected.id } } } };
@@ -52,7 +52,7 @@ const fakeHive = `(() => {
   // The theater pauses the element; Hive keeps believing it plays, as measured.
   video.pause = () => setPaused(true);
   video.play = () => { setPaused(false); return Promise.resolve(); };
-  // Host time is stepped by the test (__hive.step() after advancing the page clock), not by timers of its own.
+  // Host time is stepped by the test (__hive.step(ms)), not by timers or a clock of its own.
   const queue = [];
   const at = (due, run) => { queue.push({ due, run }); queue.sort((a, b) => a.due - b.due); };
   const apply = (selected, base) => {
@@ -78,14 +78,13 @@ const fakeHive = `(() => {
   let lastCall = -Infinity;
   let trailing = null;
   const setTrack = selected => {
-    const now = performance.now();
-    if (now - lastCall >= 800 && !trailing) apply(selected, now);
+    if (hive.now - lastCall >= 800 && !trailing) apply(selected, hive.now);
     else trailing = selected;
-    lastCall = now;
+    lastCall = hive.now;
   };
-  let lastTick = performance.now();
-  hive.step = () => {
-    const now = performance.now();
+  let lastTick = 0;
+  const tick = ms => {
+    const now = hive.now += ms;
     if (trailing && now - lastCall >= 800) { const next = trailing; trailing = null; apply(next, lastCall + 800); }
     while (queue.length && queue[0].due <= now) queue.shift().run();
     if (hive.paused || hive.reloading) { lastTick = now; return; }
@@ -95,6 +94,7 @@ const fakeHive = `(() => {
       for (const listener of hive.timecodes) listener();
     }
   };
+  hive.step = ms => { for (let left = ms; left > 0; left -= 100) tick(Math.min(100, left)); };
   const audio = {
     // Hive's getters throw while its pipeline reattaches; failRead stands in for that.
     get availableTracks() { if (hive.failRead) throw new Error('reattaching'); return hive.tracks; },
@@ -153,8 +153,9 @@ const clock = (page: Page): Promise<number | null> => page.evaluate('DisneyAudio
 /** Advances the page clock in 100 ms steps, letting the host react after each, as its own timers would. */
 async function advance(page: Page, ms: number): Promise<void> {
   for (let left = ms; left > 0; left -= 100) {
-    await page.clock.runFor(Math.min(100, left));
-    await page.evaluate('window.__hive.step()');
+    const step = Math.min(100, left);
+    await page.clock.runFor(step);
+    await page.evaluate(`window.__hive.step(${step})`);
   }
   if (ms === 0) await page.clock.runFor(0);
 }
@@ -379,7 +380,18 @@ describe('Disney+ audio tracks', () => {
   }
 });
 
-type HiveProbe = { step(): void; selected: { id: number } };
+/** Unpinned, the controls hide a few seconds after the last input, and a slow run no longer reaches their buttons. */
+const PINNED_CONTROLS = { keepControlsVisible: true };
+/** Hive's own time, stepped by the test: how long the page takes to get here moves neither the switch nor the playhead. */
+const stepHive = (page: Page, ms: number): Promise<void> => page.evaluate(`window.__hive.step(${ms})`);
+/** Runs the `count`th switch the player asked Hive for: the reload a second after the call, the track half a second later. */
+async function finishSwitch(page: Page, count: number, id: number): Promise<void> {
+  await page.waitForFunction(`window.__hive.sets.length === ${count}`);
+  await stepHive(page, 1_100);
+  assert.equal(await hive(page, 'hive.reloading'), true, 'the page meets the reload in progress, not only its end');
+  await stepHive(page, 500);
+  assert.equal(await hive(page, 'hive.selected.id'), id, 'Hive finished the switch');
+}
 
 /** The vod clip inside a `disney-web-player`, so the shipped runtime sees Disney's markup. */
 const playerPage = vodVideoFixture({ title: 'Film', pageTitle: 'Film | Disney+' })
@@ -396,6 +408,7 @@ describe('Disney+ audio in the shipped player', () => {
       await page.evaluate('window.__hive.paused = true; window.__setTracks(1)');
       await bootPlayer(page, {
         mainWorld: true,
+        settings: PINNED_CONTROLS,
         bundle: bundlePlayer(["import './providers/disney/isolated';", "import './providers/disney/main-entry';", SERVE_SETTING_UPDATES])
       });
       await page.evaluate('TheaterTest.serveSettingUpdates()');
@@ -411,7 +424,7 @@ describe('Disney+ audio in the shipped player', () => {
       assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.textContent?.replace('✓', '').trim())),
         ['English', 'Polski', 'Español (Latinoamérica)', 'English (audio description)', 'Deutsch']);
       await rows.nth(1).click();
-      await page.waitForFunction(() => { const { __hive } = window as unknown as { __hive: HiveProbe }; __hive.step(); return __hive.selected.id === 14; });
+      await finishSwitch(page, 1, 14);
       const saved = () => page.evaluate(async () => (await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost);
       await page.waitForFunction(async () => Boolean((await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost));
       assert.deepEqual(await saved(), { 'disneyplus.com': 'pl' });
@@ -421,7 +434,7 @@ describe('Disney+ audio in the shipped player', () => {
       await page.locator('.player-settings-btn').click();
       await row.click();
       await rows.nth(3).click();
-      await page.waitForFunction(() => { const { __hive } = window as unknown as { __hive: HiveProbe }; __hive.step(); return __hive.selected.id === 21; });
+      await finishSwitch(page, 2, 21);
       assert.deepEqual(await saved(), { 'disneyplus.com': 'pl' }, 'audio description is never saved');
 
       // A transient read failure keeps the row, disabled, and the retry brings it back.
@@ -468,24 +481,23 @@ describe('Disney+ audio in the shipped player', () => {
       await page.evaluate('window.__hive.playheadMs = 35_000; window.__setTracks()');
       await bootPlayer(page, {
         mainWorld: true,
-        settings: { captionPreferenceByHost: { 'disneyplus.com': { enabled: true, language: 'en', autoGenerated: false } } },
+        settings: { ...PINNED_CONTROLS, captionPreferenceByHost: { 'disneyplus.com': { enabled: true, language: 'en', autoGenerated: false } } },
         bundle: bundlePlayer(["import './providers/disney/isolated';", "import './providers/disney/main-entry';"])
       });
       await enterTheater(page);
       await page.evaluate(() => { void fetch('https://disney.playback.edge.bamgrid.com/v7/playback/ctr-regular', { method: 'POST' }); });
-      const caption = (text: string) => page.waitForFunction(text => {
-        const { __hive } = window as unknown as { __hive: HiveProbe };
-        __hive.step();
-        return document.getElementById('theater-everywhere-ui')?.shadowRoot?.querySelector('.theater-caption-overlay-text')?.textContent === text;
-      }, text);
+      const caption = (text: string) => page.waitForFunction(text =>
+        document.getElementById('theater-everywhere-ui')?.shadowRoot?.querySelector('.theater-caption-overlay-text')?.textContent === text, text);
       await caption('Before the switch');
       // disney-web-player.mediaElementUiChanged, as read on the host: every class goes, the btm and styler classes come.
       await page.evaluate(() => { document.querySelector('video')!.className = 'btm-media-client-element fontDefault windowOpacity0'; });
       await page.locator('.player-settings-btn').click();
       await page.locator('.theater-settings-menu .audio-track-btn').click();
       await page.locator('#theater-audio-track-list .theater-cc-menu-item').nth(1).click();
+      await finishSwitch(page, 1, 14);
+      assert.ok(await hive<number>(page, 'hive.playheadMs') < 40_000, 'the switch ended before the next line of dialogue');
+      await stepHive(page, 5_000);
       await caption('After the switch');
-      assert.equal(await page.evaluate(() => (window as unknown as { __hive: HiveProbe }).__hive.selected.id), 14);
       const clock = Number(await page.evaluate(() => document.querySelector('video')!.dataset.teDisneyPlayhead));
       assert.ok(clock >= 40, `the theater clock follows Hive's playhead (${clock})`);
     });
