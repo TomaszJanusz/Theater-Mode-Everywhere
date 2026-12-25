@@ -84,7 +84,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') applyLeft(Object.fromEntries(Object.entries(changes).map(([key, change]) => [key, change.newValue])));
-  if (area === 'local' && changes[PENDING_UPDATE_KEY]) showUpdateBadge(changes[PENDING_UPDATE_KEY].newValue);
+  if (area === 'local' && changes[PENDING_UPDATE_KEY]) {
+    announcementChanges++;
+    showUpdateBadge(changes[PENDING_UPDATE_KEY].newValue);
+  }
   if (!changes.blacklist) return;
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) {
@@ -190,8 +193,12 @@ function showUpdateBadge(value: unknown): void {
   if (chrome.action.setBadgeTextColor) void chrome.action.setBadgeTextColor({ color: '#18181b' });
 }
 
+let announcementChanges = 0;
+/** A read can answer after the event of a newer change, as when opening Update highlights woke this worker; the change wins. */
 async function restoreUpdateBadge(): Promise<void> {
-  showUpdateBadge((await chrome.storage.local.get(PENDING_UPDATE_KEY))[PENDING_UPDATE_KEY]);
+  const before = announcementChanges;
+  const stored = await chrome.storage.local.get(PENDING_UPDATE_KEY);
+  if (announcementChanges === before) showUpdateBadge(stored[PENDING_UPDATE_KEY]);
 }
 
 // The background is the announcement's only writer; one queue keeps an update and an acknowledgement apart.
