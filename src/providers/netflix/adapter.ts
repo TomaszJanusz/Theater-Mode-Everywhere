@@ -116,6 +116,13 @@ export class NetflixAdapter implements MediaFeaturesAdapter {
     return selectableTextTracks(snapshot?.tracks || []).map(toCaptionTrack);
   }
 
+  /** Netflix's own selection for this title; its off track, or one the menu does not list, is none. */
+  hostCaptionTrack(): string | null {
+    const snapshot = this.read();
+    const selected = selectCaptionTarget(snapshot?.tracks || [], snapshot?.selectedTrackId ?? null);
+    return selected && !selected.none ? toCaptionTrack(selected).id : null;
+  }
+
   async activateCaptionTrack(id: string | null): Promise<CaptionActivationResult> {
     if (id != null) {
       const snapshot = this.read();
