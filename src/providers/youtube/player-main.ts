@@ -157,7 +157,7 @@ function heatmapForCurrentPage(playerRaw: unknown, page: ExpectedVideo): Youtube
   // Off a watch URL the player's own response names the video, such as a channel's trailer, and only data naming it
   // too may describe it: ytInitialData and a remembered heatmap outlive the video they came with. A cued player, as
   // on a return to the channel, has no response yet; `playerRaw` is then the tab's first video's.
-  const expected = page.id ? page : { id: youtubeResponseVideoId(livePlayerResponse()), strict: true };
+  const expected = page.id || page.strict ? page : { id: youtubeResponseVideoId(livePlayerResponse()), strict: true };
   const pageId = expected.id;
   const win = window as Window & { ytInitialData?: unknown };
   const fromInitial = findYoutubeHeatmapOnce(win.ytInitialData, pageId);

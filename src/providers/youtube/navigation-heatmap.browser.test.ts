@@ -37,7 +37,7 @@ const watchNext = (video: string, intensity?: number) => ({
 async function setup(page: Page): Promise<void> {
   await page.route('https://www.youtube.com/**', route => route.fulfill({
     status: 200, contentType: 'text/html',
-    body: '<!doctype html><ytd-app><div id="movie_player"><video></video></div></ytd-app>'
+    body: '<!doctype html><ytd-app><div id="movie_player"><video class="html5-main-video"></video></div></ytd-app>'
   }));
   await page.goto(`https://www.youtube.com/watch?v=${LANDING}`);
   await page.addScriptTag({ content: `${bundle}\nwindow.HeatmapTest = HeatmapTest;` });
@@ -129,6 +129,23 @@ for (const engine of testEngines()) {
     assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1]);
     await open(page, '/@channel', CUED);
     assert.deepEqual(await finish(page, {}), []);
+  });
+
+  withPage('a miniplayer whose video is not confirmed gets no heatmap', async page => {
+    const park = (reported: string): Promise<void> => page.evaluate(id => {
+      const player = document.getElementById('movie_player') as HTMLElement & { getVideoData?: () => { video_id: string } };
+      player.getVideoData = () => ({ video_id: id });
+      const miniplayer = document.querySelector('ytd-miniplayer') ?? document.createElement('ytd-miniplayer');
+      miniplayer.append(player);
+      const app = document.querySelector('ytd-app');
+      app?.setAttribute('miniplayer-is-active', '');
+      app?.append(miniplayer);
+    }, reported);
+    await open(page, '/', LANDING);
+    await park(OTHER);
+    assert.deepEqual(await finish(page, {}), [], 'the player names another video than its response');
+    await park(LANDING);
+    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1], 'both name the parked video');
   });
 
   withPage('page data that names no video is not a channel page player\'s heatmap', async page => {
