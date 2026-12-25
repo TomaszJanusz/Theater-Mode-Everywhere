@@ -1,5 +1,7 @@
 import { type BrowserContext, type Page } from 'playwright';
 
+import { waitForAsync } from '../../src/test-utils/wait-for-async';
+
 import { fail, extensionWorker, waitForPlayer, timeScenario } from './helpers';
 export async function assertPinStorage(page: Page, context: BrowserContext): Promise<void> {
   return timeScenario('assertPinStorage', { syncWrites: 7 }, async () => {
@@ -51,11 +53,11 @@ export async function assertPinStorage(page: Page, context: BrowserContext): Pro
       await options.locator('#tab-shortcuts').click();
       await options.locator('.options-body[aria-busy="false"]').waitFor();
       await options.locator('#shortcut-controls-pin').press('Shift+U');
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleControlsPin === 'Shift+U');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleControlsPin === 'Shift+U');
       // A storage write can finish before the editor accepts the next recording.
       await options.locator('.options-body[aria-busy="false"]').waitFor();
       await options.locator('#shortcut-toggle-mute').press('Control+M');
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleMute === 'Ctrl+M');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleMute === 'Ctrl+M');
       await options.locator('.options-body[aria-busy="false"]').waitFor();
       await options.waitForFunction(() => (document.getElementById('shortcut-controls-pin') as HTMLInputElement)?.value === 'Shift+U');
       const shortcuts = await worker.evaluate(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts);

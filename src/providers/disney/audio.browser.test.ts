@@ -7,6 +7,7 @@ import { sharedEngineBrowsers } from '../../test-utils/engine-browsers';
 import { SERVE_SETTING_UPDATES, bootPlayer, bundleModules, bundlePlayer, enterTheater } from '../../test-utils/player-boot';
 import { testEngines } from '../../test-utils/test-engines';
 import { vodVideoFixture } from '../../test-utils/video-fixtures';
+import { waitForAsync } from '../../test-utils/wait-for-async';
 
 const browsers = sharedEngineBrowsers();
 const PLAY = '86e14fdb-3841-4282-ad38-07c8c4aab4b6';
@@ -426,7 +427,7 @@ describe('Disney+ audio in the shipped player', () => {
       await rows.nth(1).click();
       await finishSwitch(page, 1, 14);
       const saved = () => page.evaluate(async () => (await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost);
-      await page.waitForFunction(async () => Boolean((await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost));
+      await waitForAsync(page, async () => Boolean((await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost));
       assert.deepEqual(await saved(), { 'disneyplus.com': 'pl' });
       assert.equal(await page.locator('.theater-controls-wrapper').count(), 1, 'the media reload did not end theater');
       assert.equal(await page.evaluate(() => document.querySelector('video')!.paused), true, 'the paused film stayed paused');

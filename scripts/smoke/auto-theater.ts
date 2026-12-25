@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { type BrowserContext, type Page } from 'playwright';
 
+import { waitForAsync } from '../../src/test-utils/wait-for-async';
 import { shouldOfferVideoActivator } from '../../src/ui/video-activator-settings';
 
 import { waitForPlayer, theaterEntered, ROOT, timeScenario } from './helpers';
@@ -70,7 +71,7 @@ export async function assertAutoTheater(page: Page, context: BrowserContext): Pr
         await options.waitForFunction(() => (document.getElementById('auto-theater-skip-countdown-toggle') as HTMLInputElement | null)?.checked);
         if (await toggle.isChecked()) throw new Error('Saved AutoTheater off must stay off in the options');
         await options.locator('label.toggle-switch').filter({ has: toggle }).click();
-        await options.waitForFunction(async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === true);
+        await waitForAsync(options, async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === true);
         await waitEntered();
         const gear = page.locator('.player-settings-btn');
         await gear.press('Enter');
@@ -85,15 +86,15 @@ export async function assertAutoTheater(page: Page, context: BrowserContext): Pr
         // The row is a two-option stepper: the lower arrow turns it off, the upper one back on.
         await auto.locator('[data-direction="-1"]').press('Enter');
         await options.waitForFunction(() => !(document.getElementById('auto-enter-theater-toggle') as HTMLInputElement).checked);
-        await options.waitForFunction(async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === false);
+        await waitForAsync(options, async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === false);
         // This path also runs alone with a fresh profile, before the controls smoke.
         if (offerLauncher) {
           await declineVideoActivatorPrompt(page);
-          await options.waitForFunction(async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
+          await waitForAsync(options, async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
         }
         await auto.locator('[data-direction="1"]').press('Space');
         await options.waitForFunction(() => (document.getElementById('auto-enter-theater-toggle') as HTMLInputElement).checked);
-        await options.waitForFunction(async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === true);
+        await waitForAsync(options, async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === true);
         if (await auto.getAttribute('data-active') !== 'true') throw new Error('Player menu did not retain the enabled preference');
         await page.keyboard.press('Escape'); // Close only the settings panel.
       } finally {

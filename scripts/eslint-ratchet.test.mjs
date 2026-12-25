@@ -53,3 +53,29 @@ test('bulk baseline rejects new size/HTML violations and pruning removes resolve
   assert.deepEqual(baseline(), {});
   assert.equal(lint().status, 0);
 });
+
+test('waits that would pass on a promise are rejected in tests and in the smoke scripts', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'tme-eslint-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'src'));
+  const lint = (file, source) => {
+    writeFileSync(join(cwd, 'src', file), source);
+    const result = spawnSync(process.execPath, [eslintBin, `src/${file}`, '--config', config], { cwd, encoding: 'utf8', timeout: 30_000 });
+    assert.ifError(result.error);
+    return result.stdout + result.stderr;
+  };
+  for (const file of ['wait.browser.test.ts', 'smoke.ts']) {
+    const lines = ['async () => ready()', 'async function () { return ready(); }', "'read().then(value => value)'", "'async () => ready()'",
+      '`read().then(value => value === ${wanted})`', '`(async () => ready(${wanted}))()`']
+      .map(predicate => `await page.waitForFunction(${predicate});`);
+    lines.push("await page['waitForFunction'](async () => ready());");
+    assert.equal(lint(file, `${lines.join('\n')}\n`).match(/does not await a promise/g)?.length, lines.length, file);
+    const polls = ['() => ready()', "'ready()'", `'document.querySelector("script[async]")'`,
+      '`(() => { if (window.last === ${wanted}) return true; void read().then(value => { window.last = value; }); return false; })()`',
+      "'(() => { if (window.last) return true; void read().then(value => { window.last = value; }); return false; })()'"]
+      .map(predicate => `await page.waitForFunction(${predicate});`);
+    // Only the predicate is judged, not the value it receives.
+    polls.push("await page.waitForFunction(name => ready(name), 'async');", 'await page.waitForFunction(name => ready(name), `read().then(${wanted})`);');
+    assert.equal(lint(file, `${polls.join('\n')}\n`), '', file);
+  }
+});

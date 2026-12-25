@@ -2,8 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { waitForAsync } from '../../src/test-utils/wait-for-async';
 import { PENDING_UPDATE_KEY } from '../../src/update-notice';
 
+import { closeInstallSetup } from './first-run-setup';
 import { extensionWorker, fail, timeScenario, waitForPlayer, type BrowserContext, type ExtensionBackground, type Page } from './helpers';
 
 const PENDING = { version: '2.1.0', since: '2.0' };
@@ -19,8 +21,12 @@ type Probe = Page | ExtensionBackground;
 async function settled(probe: Probe, announced: boolean, what: string): Promise<void> {
   const args = { key: PENDING_UPDATE_KEY, announced };
   if ('waitForFunction' in probe) {
-    await probe.waitForFunction(async ({ key, announced }) => (key in await chrome.storage.local.get(key)) === announced
-      && await chrome.action.getBadgeText({}) === (announced ? 'NEW' : ''), args).catch(() => fail(`${what}: the announcement or badge did not follow`));
+    await waitForAsync(probe, async ({ key, announced }) => (key in await chrome.storage.local.get(key)) === announced
+      && await chrome.action.getBadgeText({}) === (announced ? 'NEW' : ''), args).catch(async (cause: unknown) => {
+      const state = await probe.evaluate(async key => ({ stored: await chrome.storage.local.get(key), badge: await chrome.action.getBadgeText({}) }), PENDING_UPDATE_KEY)
+        .catch((error: unknown) => `unreadable: ${String(error)}`);
+      throw new Error(`${what}: the announcement or badge did not follow, the page reads ${JSON.stringify(state)}`, { cause });
+    });
     return;
   }
   // Callbacks stay anonymous: tsx names named ones through a `__name` helper the background does not have.
@@ -54,6 +60,8 @@ async function openPlayerMenu(page: Page): Promise<void> {
     await page.locator('video#player').click();
     await page.keyboard.press('t');
   }
+  // The controls hide after a while without input, and the storage waits take as long as the background needs.
+  await page.mouse.move(640, 300);
   await page.locator('.player-settings-btn').click();
   await page.locator('.theater-settings-menu').waitFor();
 }
@@ -152,6 +160,8 @@ export async function assertBadgeAfterRestart(
       context = await launchExtension(profile, unpackedDir);
       await (await extensionWorker(context)).evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), { key: PENDING_UPDATE_KEY, value: PENDING });
       await settled(await probe(context), true, 'An announced update');
+      // Closed before its install has finished, the profile would count as fresh again and the restart open the setup.
+      await closeInstallSetup(context);
       await context.close();
       context = await launchExtension(profile, unpackedDir);
       await settled(await probe(context), true, 'After a browser restart');
