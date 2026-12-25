@@ -145,7 +145,8 @@ export interface MediaFeaturesAdapter {
   activateCaptionTrack(id: string | null): Promise<CaptionActivationResult>;
   /**
    * The listed track the host itself shows now, so the menu opens on it instead of Off. Read once per media, after
-   * the tracks are listed and when no saved language applies; selecting it does not save a preference.
+   * the tracks are listed and when no saved language applies; selecting it saves no preference and does not carry to the
+   * next media, where the host is asked again. A host that cannot be read yet must answer from what it last showed.
    * @returns A listed track id, or null when the host shows none.
    */
   hostCaptionTrack?(): string | null;

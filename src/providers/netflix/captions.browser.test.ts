@@ -17,6 +17,7 @@ const recorded = JSON.parse(readFileSync(new URL('../../../test/host-fixtures/ne
 };
 const OFF = 'T:2:1;1;NONE;0;1;0;0;';
 const ENGLISH = 'T:2:1;1;en;0;0;0;0;';
+const SPAIN = 'T:2:0;1;es-ES;0;0;0;0;';
 const POLISH = 'T:2:0;1;pl;0;0;0;0;';
 
 const watchPage = vodVideoFixture({ title: 'Film', pageTitle: 'Netflix' })
@@ -140,18 +141,22 @@ describe('Netflix subtitle selection in the TME menu', () => {
       assert.deepEqual(await writes(page), [OFF]);
     });
 
-    it(`keeps Netflix's selection when the next title loads in the same video in theater, in ${engine}`, { timeout: 60_000 }, async t => {
-      const page = await open(t, engine, ENGLISH);
+    it(`follows Netflix's selection when the next titles load in the same video in theater, in ${engine}`, { timeout: 60_000 }, async t => {
+      const page = await open(t, engine, SPAIN);
+      await menuShows(page, 'hiszpański (Hiszpania)');
+      const nextTitle = (id: number, track: string) => page.evaluate(`(() => {
+        history.pushState({}, '', '/watch/${id}');
+        for (const type of ['emptied', 'loadstart']) document.querySelector('video').dispatchEvent(new Event(type));
+        window.__netflix.play(${id}, '${track}');
+      })()`);
+      // The list also has Spanish (Latin America), first.
+      await nextTitle(80000002, SPAIN);
+      await menuShows(page, 'hiszpański (Hiszpania)');
+      await nextTitle(80000003, OFF);
+      await menuShows(page, 'Off');
+      await nextTitle(80000004, ENGLISH);
       await menuShows(page, 'angielski');
-      await page.evaluate(() => {
-        history.pushState({}, '', '/watch/80000002');
-        const video = document.querySelector('video')!;
-        video.dispatchEvent(new Event('emptied'));
-        video.dispatchEvent(new Event('loadstart'));
-      });
-      await host(page, host => host.play(80000002, 'T:2:1;1;en;0;0;0;0;'));
-      await menuShows(page, 'angielski');
-      assert.deepEqual(await writes(page), []);
+      assert.deepEqual(await writes(page), [], 'no title change writes to Netflix, Off included');
     });
 
     it(`does not show the previous title's track while the next one loads, in ${engine}`, { timeout: 60_000 }, async t => {

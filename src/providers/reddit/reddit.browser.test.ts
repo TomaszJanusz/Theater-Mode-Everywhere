@@ -113,6 +113,26 @@ describe('Reddit provider', () => {
       assert.equal((await redditOverlay(tab)).enabled, false, 'turning ours on does not switch Reddit\'s on');
     });
 
+    it(`follows Reddit's caption toggle when the theater player moves to another post in ${engine}`, { timeout: 40_000 }, async t => {
+      const tab = await newPage(t, page());
+      await enterTheater(tab);
+      await tab.locator('.cc-btn.active').waitFor();
+      const nextPost = async (id: string, captionsOn: boolean) => {
+        const file = tab.waitForResponse(new RegExp(`${id}/wh_ben_en\\.vtt$`));
+        await run(tab, `player.setAttribute('post-id', 't3_${id}'); player.setAttribute('post-title', 'Post ${id}');
+          player.setAttribute('caption-url', 'https://v.redd.it/${id}/wh_ben_en.vtt');
+          player.shadowRoot.querySelector('shreddit-media-ui').toggleAttribute('captions-enabled', ${captionsOn});
+          video.dispatchEvent(new Event('durationchange'));`);
+        await file;
+      };
+      await nextPost('nextvid0001', false);
+      await tab.locator('.cc-btn:not(.active):not([hidden])').waitFor();
+      await tab.waitForFunction(() => document.getElementById('theater-everywhere-ui')!.shadowRoot!.querySelectorAll('.theater-cc-menu button.active').length === 1);
+      assert.equal(await tab.locator('.cc-btn.active').count(), 0, 'Reddit\'s captions are off for this post');
+      await nextPost('thirdvid001', true);
+      await tab.locator('.cc-btn.active').waitFor();
+    });
+
     it(`moves the hidden caption box and the title along when Shift+T switches to the next post's player in ${engine}`, { timeout: 40_000 }, async t => {
       const tab = await newPage(t, page({ second: true }));
       await tab.waitForFunction(() => [...document.querySelectorAll('shreddit-player')].every(player => (player.shadowRoot!.querySelector('video')!.readyState) >= 2));
