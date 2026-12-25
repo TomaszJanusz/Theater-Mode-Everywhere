@@ -17,6 +17,8 @@ const LANDING = 'landing0000';
 const VIDEO = 'heatmap0001';
 const OTHER = 'heatmap0002';
 const PLAIN = 'noheatmap00';
+/** A cued player: YouTube gives it no response until it plays. */
+const CUED = '';
 
 /** A watch-next response (synthetic, in YouTube's shape); without `intensity` the video has no Most Replayed data. */
 const watchNext = (video: string, intensity?: number) => ({
@@ -31,7 +33,7 @@ const watchNext = (video: string, intensity?: number) => ({
   })
 });
 
-/** A tab opened directly on the landing video, whose heatmap ytInitialData carries. */
+/** A tab opened directly on the landing video, whose heatmap ytInitialData carries; the page's globals keep naming it. */
 async function setup(page: Page): Promise<void> {
   await page.route('https://www.youtube.com/**', route => route.fulfill({
     status: 200, contentType: 'text/html',
@@ -42,7 +44,9 @@ async function setup(page: Page): Promise<void> {
   await page.evaluate(`(() => {
     window.ytInitialData = ${JSON.stringify(watchNext(LANDING, 0.1))};
     window.playing = '${LANDING}';
-    document.getElementById('movie_player').getPlayerResponse = () => ({ videoDetails: { videoId: window.playing, lengthSeconds: '3' } });
+    const response = videoId => ({ videoDetails: { videoId, lengthSeconds: '3' } });
+    window.ytInitialPlayerResponse = response('${LANDING}');
+    document.getElementById('movie_player').getPlayerResponse = () => window.playing ? response(window.playing) : null;
     window.HeatmapTest.installYoutubeMain(window.HeatmapTest.fetchPageMedia);
   })()`);
 }
@@ -118,9 +122,29 @@ for (const engine of testEngines()) {
     assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1], 'back on its own video the heatmap returns');
   });
 
+  withPage('a return to a channel page, whose player is only cued, does not get the first video\'s heatmap', async page => {
+    await open(page, '/@channel', PLAIN);
+    assert.deepEqual(await finish(page, {}), []);
+    await open(page, `/watch?v=${LANDING}`, LANDING);
+    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1]);
+    await open(page, '/@channel', CUED);
+    assert.deepEqual(await finish(page, {}), []);
+  });
+
+  withPage('page data that names no video is not a channel page player\'s heatmap', async page => {
+    await page.evaluate(data => { (window as unknown as { ytInitialData: unknown }).ytInitialData = data; },
+      { frameworkUpdates: watchNext('', 0.9).frameworkUpdates });
+    await open(page, '/@channel', PLAIN);
+    assert.deepEqual(await finish(page, {}), []);
+  });
+
   withPage('a channel page playing the last video keeps its heatmap', async page => {
     await open(page, '/@channel', LANDING);
-    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1]);
+    assert.deepEqual(await finish(page, {}), [0.1, 0.1, 0.1], 'the directly loaded video');
+    await open(page, `/watch?v=${VIDEO}`, VIDEO);
+    assert.deepEqual(await finish(page, watchNext(VIDEO, 0.5)), [0.5, 0.5, 0.5]);
+    await open(page, '/@channel', VIDEO);
+    assert.deepEqual(await finish(page, {}), [0.5, 0.5, 0.5], 'a video opened in-app');
   });
 
   withPage('a heatmap fetched on a channel page shows only for the video it names', async page => {

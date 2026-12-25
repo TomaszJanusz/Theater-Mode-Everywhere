@@ -154,9 +154,10 @@ function findYoutubeHeatmapOnce(root: unknown, pageId: string | null): YoutubeHe
 
 function heatmapForCurrentPage(playerRaw: unknown, page: ExpectedVideo): YoutubeHeatmap | undefined {
   dropStaleYoutubeHeatmapHarvest(page);
-  // Off a watch URL the player names the video, such as a channel's trailer, and only data naming it too may
-  // describe it: ytInitialData and a remembered heatmap outlive the video they came with.
-  const expected = page.id ? page : { id: youtubeResponseVideoId(playerRaw), strict: true };
+  // Off a watch URL the player's own response names the video, such as a channel's trailer, and only data naming it
+  // too may describe it: ytInitialData and a remembered heatmap outlive the video they came with. A cued player, as
+  // on a return to the channel, has no response yet; `playerRaw` is then the tab's first video's.
+  const expected = page.id ? page : { id: youtubeResponseVideoId(livePlayerResponse()), strict: true };
   const pageId = expected.id;
   const win = window as Window & { ytInitialData?: unknown };
   const fromInitial = findYoutubeHeatmapOnce(win.ytInitialData, pageId);
@@ -606,15 +607,18 @@ function youtubeResponseVideoId(raw: unknown): string | null {
   return typeof videoId === 'string' ? videoId : null;
 }
 
-function pickYoutubePlayerResponse(expected: ExpectedVideo): unknown {
-  const win = window as Window & { ytInitialPlayerResponse?: unknown; ytplayer?: unknown };
-  let live: unknown = null;
+function livePlayerResponse(): unknown {
   try {
     const player = findYoutubePlayer();
-    live = typeof player?.getPlayerResponse === 'function' ? player.getPlayerResponse() : null;
+    return typeof player?.getPlayerResponse === 'function' ? player.getPlayerResponse() : null;
   } catch {
-    live = null;
+    return null;
   }
+}
+
+function pickYoutubePlayerResponse(expected: ExpectedVideo): unknown {
+  const win = window as Window & { ytInitialPlayerResponse?: unknown; ytplayer?: unknown };
+  const live = livePlayerResponse();
   const boot = win.ytInitialPlayerResponse || null;
   let config: unknown = null;
   try {
