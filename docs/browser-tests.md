@@ -472,12 +472,9 @@ This deliberately broad infrastructure rule avoids a per-test exception list;
 UI/provider-only changes use Chromium on PRs. Reviewed prose-only changes retain
 the existing inexpensive CI pass.
 
-PR and release Firefox smoke remain non-blocking (`continue-on-error` on the smoke step;
-on PRs that step has its own `smoke-firefox` job, whose failed setup still fails the job
-and `check`, while release runs it inside the `release` job) but never
-pass silently: a failure adds a warning annotation and a job-summary line, and a
-pass adds a summary line. TME-112 owns making it blocking after ten consecutive
-green CI runs of the installed-extension path.
+Firefox smoke blocks everywhere it runs: PRs run it in their own `smoke-firefox` job, which
+`check` requires when Firefox is selected; release runs it inside the `release` job before
+publishing, and nightly runs it on both refs.
 
 Merging to main starts **no CI test round**. The coverage model is affected tests
 on PRs, the full suite nightly, and the full suite on release. Nightly runs on `main`
