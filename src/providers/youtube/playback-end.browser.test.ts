@@ -51,7 +51,7 @@ describe('YouTube post-roll and autoplay (recorded DOM fixtures, not live extens
       await bootPlayer(page, { mainWorld: true, bundle: bundlePlayer([
         "export { createYouTubePlaybackEnd } from './providers/youtube/playback-end';",
         "export { createYouTubeServiceActions } from './providers/youtube/service-actions';",
-        "export { serviceElementToken } from './providers/native-service-actions';",
+        "export { serviceElementToken } from './providers/service-element-token';",
         "export { observeProviderDom } from './providers/dom-watch';"
       ]) });
       await page.waitForFunction(() => document.querySelector('video')!.readyState >= 2);

@@ -23,15 +23,6 @@ export type ServiceActionOptions = NativeServiceActionHooks & {
 
 export type NativeServiceAction = ServiceAction & { element: HTMLElement };
 
-const tokens = new WeakMap<Element, number>();
-let serial = 0;
-
-export function serviceElementToken(element: Element): number {
-  let token = tokens.get(element);
-  if (token === undefined) { token = ++serial; tokens.set(element, token); }
-  return token;
-}
-
 /** Tracking parameters do not replace a title; playlist parts and episodes do. */
 export function serviceActionRoute(href: string, keys: readonly string[] = []): string {
   const url = new URL(href);
@@ -59,9 +50,9 @@ export function serviceControlLabel(element: HTMLElement): string {
     .replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-/** A registered provider passes the runtime's `serviceElementToken` rather than bundling a second counter. */
-export function nativeServiceActionId(provider: string, route: string, root: HTMLElement, element: HTMLElement, media?: HTMLElement,
-  token: (element: Element) => number = serviceElementToken): string {
+/** `token` is the runtime's lent `serviceElementToken`. */
+export function nativeServiceActionId(provider: string, route: string, root: HTMLElement, element: HTMLElement, media: HTMLElement | undefined,
+  token: (element: Element) => number): string {
   const video = media instanceof HTMLVideoElement ? media : root.querySelector<HTMLVideoElement>('video');
   return JSON.stringify([provider, route, token(root), token(element),
     video && token(video), video?.currentSrc || '', video?.getAttribute('src') || '', serviceControlLabel(element)]);

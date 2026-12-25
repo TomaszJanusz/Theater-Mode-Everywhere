@@ -24,8 +24,7 @@ export function youtubeAdShowing(doc: Document, element?: HTMLElement): boolean 
 }
 
 /**
- * The runtime lends its element tokens and DOM observation. Both are required: with the default token the
- * source would count elements in this script's own copy of native-service-actions, apart from the runtime's.
+ * The runtime lends its element tokens and DOM observation: a provider script must not bundle its own copy of either.
  */
 export type YouTubeActionHooks = NativeServiceActionHooks & {
   elementToken: (element: Element) => number;

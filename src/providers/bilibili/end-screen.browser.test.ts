@@ -66,7 +66,7 @@ describe('Bilibili end tiles and autoplay (recorded DOM fixture, not live host e
         "export { createBilibiliEndScreen } from './providers/bilibili/end-screen';",
         "export { readBilibiliEndTiles } from './providers/bilibili/end-screen-model';",
         "export { createBilibiliServiceActions } from './providers/bilibili/service-actions';",
-        "export { serviceElementToken } from './providers/native-service-actions';"
+        "export { serviceElementToken } from './providers/service-element-token';"
       ]) });
       await page.waitForFunction(() => document.querySelector('video')!.readyState >= 2);
       await enterTheater(page);

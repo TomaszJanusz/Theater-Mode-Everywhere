@@ -3,9 +3,9 @@ import { requestMediaProbe, requestPageFetch, requestProviderProbe } from '../me
 import { navigationObserver } from '../platform/navigation-visit';
 import { fetchPageMedia } from '../platform/page-fetch';
 import { observeProviderDom } from '../providers/dom-watch';
-import { serviceElementToken } from '../providers/native-service-actions';
 import { exposeProviderRuntime, type ProviderHooks, type ProviderWorld } from '../providers/provider-api';
 import { providerRegistry } from '../providers/runtime-registration';
+import { serviceElementToken } from '../providers/service-element-token';
 
 const firstHooks = new Map<string, ProviderHooks>();
 

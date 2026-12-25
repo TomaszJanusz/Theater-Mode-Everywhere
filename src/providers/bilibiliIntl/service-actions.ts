@@ -1,7 +1,7 @@
 import type { ServiceAction, ServiceActionSource } from '../../core/service-actions';
 import { mediaProviderIntegrationEnabled } from '../../media-features/provider-flags';
 import {
-  nativeServiceActionId, serviceActionRoute, serviceControlLabel, serviceElementToken, servicePlayer,
+  nativeServiceActionId, serviceActionRoute, serviceControlLabel, servicePlayer,
   usableServiceControl, type ServiceActionOptions
 } from '../native-service-actions';
 
@@ -10,17 +10,17 @@ import { BILIBILI_INTL_SKIP_DURATION_SLACK_SECONDS } from './metadata';
 import { BILIBILI_INTL_PLAYER_SELECTOR } from './navigation';
 import { bilibiliIntlPathKind, bilibiliIntlRouteEpisodeId } from './snapshot';
 
-/** A registered provider passes the runtime's lent `serviceElementToken` as `elementToken` rather than bundling a second counter. */
-export type BilibiliIntlServiceActionHooks = ServiceActionOptions & { elementToken?: (element: Element) => number };
+/** `elementToken` is the runtime's lent `serviceElementToken`. */
+export type BilibiliIntlServiceActionHooks = ServiceActionOptions & { elementToken: (element: Element) => number };
 
 type LiveAction = ServiceAction & { element?: HTMLElement; end?: number };
 
-export function createBilibiliIntlServiceActions(hooks: BilibiliIntlServiceActionHooks = {}): ServiceActionSource {
+export function createBilibiliIntlServiceActions(hooks: BilibiliIntlServiceActionHooks): ServiceActionSource {
   const doc = hooks.document ?? document;
   const enabled = hooks.enabled ?? (() => mediaProviderIntegrationEnabled('bilibiliIntl'));
   const host = hooks.host ?? (() => isBilibiliIntlHost());
   const href = hooks.href ?? (() => window.location.href);
-  const token = hooks.elementToken ?? serviceElementToken;
+  const token = hooks.elementToken;
   const label = hooks.label ?? (key => ({ skipIntro: 'Skip intro', skipOutro: 'Skip outro', nextVideo: 'Next' })[key]);
 
   const live = (): LiveAction[] => {
