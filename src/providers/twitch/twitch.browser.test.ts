@@ -54,6 +54,20 @@ const xhr = (page: Page, url: string, responseType: XMLHttpRequestResponseType) 
 const probe = (page: Page) => page.evaluate(`TwitchMain.requestMediaProbe().then(result => result.providers.twitch)`) as
   Promise<{ duration?: number; title?: string; seekPreviewsURL?: string } | null>;
 
+/**
+ * Waits until MAIN's Twitch snapshot meets `condition`, an expression over `twitch`. Playwright takes a promise returned
+ * by the predicate as a pass without awaiting it, so each poll reads the last probe's answer and then asks for the next.
+ */
+async function waitForSnapshot(page: Page, condition: string): Promise<void> {
+  await page.evaluate('window.probed = undefined');
+  await page.waitForFunction(`(() => {
+    const twitch = window.probed;
+    if (twitch && (${condition})) return true;
+    void TwitchMain.requestMediaProbe().then(result => { window.probed = result.providers.twitch; });
+    return false;
+  })()`);
+}
+
 for (const engine of testEngines()) describe(`${engine} Twitch provider`, () => {
   it('harvests Blob GraphQL and the storyboard URL through its registration, leaving fetch to the host', async t => {
     const page = await open(t, engine, VOD);
@@ -61,7 +75,7 @@ for (const engine of testEngines()) describe(`${engine} Twitch provider`, () => 
     assert.equal(await page.evaluate('Response.prototype.json === window.__json'), false, 'the Response observers are installed');
     await xhr(page, 'https://gql.twitch.tv/gql', 'blob');
     await xhr(page, STORYBOARD, '');
-    await page.waitForFunction(`TwitchMain.requestMediaProbe().then(result => result.providers.twitch?.duration === 1200)`);
+    await waitForSnapshot(page, 'twitch.duration === 1200');
     const snapshot = await probe(page);
     assert.deepEqual([snapshot?.title, snapshot?.seekPreviewsURL], ['Fixture VOD', STORYBOARD]);
   });
@@ -149,7 +163,7 @@ for (const engine of testEngines()) describe(`${engine} Twitch provider`, () => 
     await page.addScriptTag({ content: adapterBundle });
     // The channel page's own request, as Twitch's client sends it (a Blob through XHR).
     await xhr(page, 'https://gql.twitch.tv/gql', 'blob');
-    await page.waitForFunction(`TwitchMain.requestMediaProbe().then(result => result.providers.twitch?.collaborators?.length === 3)`);
+    await waitForSnapshot(page, 'twitch.collaborators?.length === 3');
     await page.evaluate(`(async () => {
       window.adapter = new TwitchAdapterTest.TwitchAdapter({ requestPageFetch: async () => null, parseCaptionPayload: () => [],
         observeProviderDom: TwitchAdapterTest.observeProviderDom,
@@ -178,7 +192,7 @@ for (const engine of testEngines()) describe(`${engine} Twitch provider`, () => 
     await xhr(page, 'https://gql.twitch.tv/gql', 'blob');
     await page.evaluate(`history.pushState(null, '', '/tallemi_ella'); document.querySelector('.channel-info-content').innerHTML =
       '<div><a href="/tallemi_ella"><h1>タルレミエラ</h1></a></div>'`);
-    await page.waitForFunction(`TwitchMain.requestMediaProbe().then(result => !result.providers.twitch?.collaborators)`);
+    await waitForSnapshot(page, `twitch.channel === 'tallemi_ella' && !twitch.collaborators`);
     await page.evaluate('adapter.reload()');
     assert.deepEqual(await authors(), [['タルレミエラ', 'https://www.twitch.tv/tallemi_ella', false]]);
   });
