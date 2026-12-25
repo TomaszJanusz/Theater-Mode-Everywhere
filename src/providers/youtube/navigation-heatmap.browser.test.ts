@@ -53,15 +53,17 @@ const open = (page: Page, path: string, video: string): Promise<void> => page.ev
   (window as unknown as { playing: string }).playing = id;
 }, [path, video]);
 
-/** YouTube's completion event with the page data it fetched; returns the intensities published on that same event. */
-const finish = (page: Page, response: unknown): Promise<number[]> => page.evaluate(data => {
-  document.querySelector('ytd-app')?.dispatchEvent(new CustomEvent('yt-navigate-finish', {
-    bubbles: true, composed: true, detail: { response: { page: 'watch', response: data } }
-  }));
-  const published = document.getElementById('theater-everywhere-youtube-snapshot')?.textContent || '{}';
-  const { heatmap } = JSON.parse(published) as { heatmap?: { segments?: Array<{ intensity: number }> } };
+/** One of YouTube's events, dispatched on ytd-app; returns the intensities published on that same event. */
+const published = (page: Page, name: string, detail: unknown): Promise<number[]> => page.evaluate(([type, data]) => {
+  document.querySelector('ytd-app')?.dispatchEvent(new CustomEvent(type as string, { bubbles: true, composed: true, detail: data }));
+  const snapshot = document.getElementById('theater-everywhere-youtube-snapshot')?.textContent || '{}';
+  const { heatmap } = JSON.parse(snapshot) as { heatmap?: { segments?: Array<{ intensity: number }> } };
   return (heatmap?.segments ?? []).map(segment => segment.intensity);
-}, response);
+}, [name, detail]);
+
+/** YouTube's completion event with the page data it fetched. */
+const finish = (page: Page, response: unknown): Promise<number[]> =>
+  published(page, 'yt-navigate-finish', { response: { page: 'watch', response } });
 
 for (const engine of testEngines()) {
   const type = { chromium, firefox }[engine];
@@ -91,6 +93,17 @@ for (const engine of testEngines()) {
     assert.deepEqual(await finish(page, watchNext(VIDEO, 0.5)), [0.5, 0.5, 0.5]);
     await open(page, `/watch?v=${PLAIN}`, PLAIN);
     assert.deepEqual(await finish(page, watchNext(PLAIN)), []);
+  });
+
+  withPage('a heatmap that names no video stays with the video its response names', async page => {
+    const heatMarkers = [0, 1000, 2000].map(timeRangeStartMillis => ({
+      heatMarkerRenderer: { timeRangeStartMillis, markerDurationMillis: 1000, heatMarkerIntensityScoreNormalized: 0.5 }
+    }));
+    await open(page, `/watch?v=${VIDEO}`, VIDEO);
+    assert.deepEqual(await finish(page, { ...watchNext(VIDEO), heatmapRenderer: { heatMarkers } }), [0.5, 0.5, 0.5]);
+    // The URL and the player are on the next video before its navigation finishes.
+    await open(page, `/watch?v=${OTHER}`, OTHER);
+    assert.deepEqual(await published(page, 'yt-page-data-updated', null), []);
   });
 
   withPage('a channel page\'s own player does not get the last video\'s heatmap', async page => {
