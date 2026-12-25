@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "이 동영상에서는 오디오 설정을 사용할 수 없습니다"
   },
+  "extensionUpdatedNotice": {
+    "message": "확장 프로그램이 업데이트되었습니다. 완료하려면 페이지를 새로고침하세요.",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "이 오디오 기기에서는 소리가 화면보다 약 $DELAY$ms 늦습니다. 해결하려면 오디오 효과와 음량 부스트를 끈 다음 페이지를 새로고침하세요.",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

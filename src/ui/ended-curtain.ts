@@ -12,7 +12,10 @@ import { systemClock, type UiClock } from './ui-clock';
 /** A host that hands over to its next item (a playlist, a queue) does so within this, so the curtain never flashes. */
 export const ENDED_CURTAIN_DELAY_MS = 300;
 export const ENDED_CURTAIN_CLASS = 'theater-ended-curtain';
-export const REPLAY_ICON = strokeIcon('<path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6"/>', 18);
+const REPLAY_SHAPE = '<path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6"/>';
+export const REPLAY_ICON = strokeIcon(REPLAY_SHAPE, 18);
+/** The same arrow as a HUD icon: reload the page. */
+export const RELOAD_HUD_ICON = strokeIcon(REPLAY_SHAPE, 28);
 
 /**
  * Events after which `ended` may have changed: the end, a seek (replaying ended media seeks to the start) and new media,

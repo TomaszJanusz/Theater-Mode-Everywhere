@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "この動画ではオーディオ設定を使用できません"
   },
+  "extensionUpdatedNotice": {
+    "message": "拡張機能が更新されました。ページを再読み込みすると完了します。",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "このオーディオデバイスでは、音声が映像より約 $DELAY$ ミリ秒遅れています。解消するには、オーディオエフェクトと音量ブーストをオフにしてから、ページを再読み込みしてください。",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "إعدادات الصوت غير متاحة لهذا الفيديو"
   },
+  "extensionUpdatedNotice": {
+    "message": "تم تحديث الإضافة. أعد تحميل الصفحة لإكمال التحديث.",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "على جهاز الصوت هذا يتأخر الصوت عن الصورة بنحو $DELAY$ ملّي ثانية. لإصلاح ذلك، أوقف المؤثرات الصوتية وتضخيم الصوت ثم أعد تحميل الصفحة.",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

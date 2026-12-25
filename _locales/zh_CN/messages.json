@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "此视频不支持音频设置"
   },
+  "extensionUpdatedNotice": {
+    "message": "扩展程序已更新。请重新加载页面以完成更新。",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "在此音频设备上，声音比画面晚约 $DELAY$ 毫秒。要解决此问题，请关闭音频效果和音量增强，然后重新加载页面。",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

@@ -984,6 +984,7 @@ export function createControls(
     extensionSettingsBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       settings.close();
+      if (ctx.actions.reportLostExtension()) return;
       // While an update is announced the row leads to its highlights, which acknowledge it.
       requestOptionsPage(ui().pendingUpdate ? 'whats-new' : undefined);
     });
