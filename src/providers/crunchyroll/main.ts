@@ -877,7 +877,10 @@ async function settlePlayerCall(result: unknown, deadline: number): Promise<void
     ? Promise.resolve(result).then(() => undefined, () => undefined)
     : Promise.resolve();
   const remaining = Math.max(0, deadline - Date.now());
-  await Promise.race([pending, delay(remaining)]);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, remaining);
+    void pending.then(() => { clearTimeout(timer); resolve(); });
+  });
 }
 
 type HostCaptionApplyResult = { ok: boolean; kept: boolean };

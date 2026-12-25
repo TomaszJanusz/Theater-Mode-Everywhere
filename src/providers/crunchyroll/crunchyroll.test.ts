@@ -1001,6 +1001,36 @@ describe('Crunchyroll RTE', () => {
     } finally { page.restore(); }
   });
 
+  it('clears the settle deadline once a player call finishes', async t => {
+    const page = installPage(`/watch/${MODERN_MEDIA}/the-journeys-end`);
+    const tracks = [
+      { id: 'caption-en-US', enabled: true, url: VTT_SIGNED },
+      { id: 'caption-ja-JP', enabled: false, url: VTT_JA }
+    ];
+    const set = (id: string, on: boolean) => {
+      tracks.find((track) => track.id === id)!.enabled = on;
+      return Promise.resolve();
+    };
+    usePlayer(page.doc, MODERN, {
+      list: () => tracks.map((track) => ({ ...track })),
+      enable: (id) => set(id, true),
+      disable: (id) => set(id, false)
+    });
+    const started = t.mock.method(globalThis, 'setTimeout');
+    const cleared = t.mock.method(globalThis, 'clearTimeout');
+    try {
+      const result = await applyCrunchyrollHostCaption({
+        requestId: 'te-cr-deadline', mediaId: MODERN_MEDIA, trackId: 'caption-ja-JP', route: `/watch/${MODERN_MEDIA}/the-journeys-end`
+      });
+      assert.equal(result.ok, true);
+      const timers = started.mock.calls.map((call) => call.result);
+      // One deadline for the disable, one for the enable.
+      assert.equal(timers.length, 2);
+      const ended = new Set<unknown>(cleared.mock.calls.map((call) => call.arguments[0]));
+      assert.equal(timers.filter((timer) => !ended.has(timer)).length, 0);
+    } finally { page.restore(); }
+  });
+
   it('loads preview frames from reload and list without probing', async () => {
     const page = installPage();
     const buffer = rokuBif([0, 1]);
@@ -1345,6 +1375,8 @@ describe('Crunchyroll RTE', () => {
       await flush();
       assert.equal(calls.length, 6);
       assert.equal(calls[5], SKIP_OTHER);
+      finish(5, '{');
+      await flush();
     } finally {
       Date.now = realNow;
       page.restore();
@@ -3685,6 +3717,9 @@ describe('Crunchyroll RTE', () => {
       await release(BIF_SIGNED, rokuBif([0, 9]));
       assert.equal(readCrunchyrollSnapshot()?.bifBlobUrl, 'blob:crunchyroll-bif-4');
     } finally {
+      // The skip requests stay open throughout the test; settle them so their fetch timeouts are cleared.
+      for (const resolve of [...pending.values()].flat()) resolve(new Response('', { status: 404 }));
+      await flush();
       urlApi.createObjectURL = oldCreate;
       urlApi.revokeObjectURL = oldRevoke;
       page.restore();
