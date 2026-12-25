@@ -3,10 +3,12 @@ import type { DisposableScope } from '../core/disposable-scope';
 import { measureNextFrame } from '../core/frame-batch';
 import { deferSave, sendSettingUpdate } from '../core/setting-updates';
 import { AUDIO_PREF_STORAGE_KEY, resolveAudioPreferences, upsertAudioPreference } from '../media-features/audio-preference';
+import { isExtensionContextLost } from '../platform/extension-context';
 import { registeredHostPlayback, registeredHostVolume } from '../providers/runtime-registration';
 import { PROVIDER_SETTINGS_KEY } from '../providers/settings';
 import { serviceAutoEnabled } from '../providers/settings-values';
 import { saveAutoTheaterEnabled } from './auto-theater-settings';
+import { RELOAD_HUD_ICON } from './ended-curtain';
 import { createNavigation } from './navigation';
 import { createSeekHold, SEEK_HOLD_RATE } from './seek-hold';
 import { requestSleepTimer } from './sleep-timer';
@@ -143,7 +145,7 @@ import {
   type PictureAlign,
   type VideoFitMode
 } from './appearance';
-import { applyUiDirection, t } from './messages';
+import { applyUiDirection, PLAYER_I18N_FALLBACKS, t } from './messages';
 import { AUDIO_SHORTCUTS, defaultShortcuts, loadKeyboardLayout, matchesShortcut, resolveSeekHold, SEEK_HOLD_STORAGE_KEY, withShortcutDefaults } from './shortcuts';
 import { ENTRY_SHORTCUT_ATTRIBUTE, ENTRY_SHORTCUT_EVENT } from './entry-shortcuts';
 import { PlayerUiStore, type PlayerUiState } from './store';
@@ -705,6 +707,7 @@ function executeCommand(command: PlayerCommand): void {
       toggleHelpOverlay();
       break;
     case 'CYCLE_SLEEP_TIMER': {
+      if (reportLostExtension()) break;
       // The background steps the shared timer from the time left, so every tab follows; this tab confirms the result.
       const epoch = session.currentEpoch;
       requestSleepTimer({ cycle: true }).then(timer => {
@@ -851,6 +854,7 @@ function bindChromeActions(): void {
     triggerSeekIndicator,
     triggerVolumeIndicator,
     triggerStatusIndicator,
+    reportLostExtension,
     triggerPlaybackIndicator,
     dismissPlaybackIndicator,
     nextPlaybackAction,
@@ -1405,6 +1409,15 @@ function changeAutoTheater(change: (current: boolean) => boolean): void {
     console.error('[Theater Everywhere] Could not save automatic theater entry:', error);
   }
 }
+
+function reportLostExtension(): boolean {
+  const lost = isExtensionContextLost();
+  if (lost) triggerStatusIndicator(t('extensionUpdatedNotice'), RELOAD_HUD_ICON);
+  return lost;
+}
+
+/** Entering theater reports a lost extension once per page; actions that need the extension always do. */
+let lostExtensionReported = false;
 
 let pendingUpdateRevision = 0;
 
@@ -2726,6 +2739,8 @@ function enterTheaterMode(element: HTMLElement, sessionId?: string, nonce?: stri
     attachProviderPlayback(element);
     focusTheaterPage();
   }
+  // An embedded player reports it in its own frame, where its controls are.
+  if (element.tagName !== 'IFRAME') lostExtensionReported ||= reportLostExtension();
 }
 
 // Exit theater mode
@@ -2881,6 +2896,8 @@ export function bootstrapPlayerRuntime(): void {
     });
   }
 
+  // Native i18n goes with the extension, so the notice about that keeps the browser-language text it has now.
+  PLAYER_I18N_FALLBACKS.extensionUpdatedNotice = t('extensionUpdatedNotice');
   // The announcement never gates the policy/settings read; until it arrives the row reads Extension settings.
   if (typeof chrome !== 'undefined' && chrome.storage?.local) void readLocalSettings();
   checkBlacklistAndInit();

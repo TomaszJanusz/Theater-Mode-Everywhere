@@ -49,6 +49,7 @@ export function mountSleepTimer(
   // The row's segment and its steps are derived from the shared deadline at every paint and every press.
   const stepper = settings.addStepperRow(row, t('sleepTimerLabel'), 'player', {
     onStep: direction => {
+      if (ctx.actions.reportLostExtension()) return;
       const minutes = sleepTimerStep(timer, Date.now(), direction);
       if (minutes !== undefined) request(minutes);
     }

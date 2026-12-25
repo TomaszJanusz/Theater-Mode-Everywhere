@@ -31,6 +31,7 @@ export const PLAYER_I18N_FALLBACKS: Record<string, string> = {
   helpSeekHoldHint: "Hold $1 to play at 2x until you let go.",
   helpCustomizeShortcuts: "Customize shortcuts",
   updateMenuLabel: "Version $1 – see what’s new",
+  extensionUpdatedNotice: 'The extension was updated. Reload the page to finish.',
   audioDelayNotice: 'Sound lags the picture by about $1 ms on this audio device. To fix it, turn off audio effects and volume boost, then reload the page.',
   replay: 'Replay',
   videoEnded: 'Video ended',

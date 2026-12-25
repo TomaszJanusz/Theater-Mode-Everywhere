@@ -126,6 +126,8 @@ export type PlayerChromeActions = {
   triggerSeekIndicator(direction: 'left' | 'right'): void;
   triggerVolumeIndicator(logicalVolume: number, muted: boolean, action: 'up' | 'down'): void;
   triggerStatusIndicator(text: string, icon: string, level?: string): void;
+  /** Whether an update cut this page off from the extension; if so, tells the viewer to reload the page. */
+  reportLostExtension(): boolean;
   triggerPlaybackIndicator(action: 'play' | 'pause'): void;
   dismissPlaybackIndicator(): void;
   /** The action a PLAY_PAUSE command would perform now, or null without a playable surface. */

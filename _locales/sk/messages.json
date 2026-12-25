@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "Nastavenia zvuku nie sú pre toto video dostupné"
   },
+  "extensionUpdatedNotice": {
+    "message": "Rozšírenie bolo aktualizované. Dokončite to opätovným načítaním stránky.",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "Na tomto zvukovom zariadení zaostáva zvuk za obrazom asi o $DELAY$ ms. Opravíte to tak, že vypnete zvukové efekty a zosilnenie hlasitosti a znova načítate stránku.",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

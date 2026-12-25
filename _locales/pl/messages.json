@@ -121,6 +121,10 @@
   "audioUnavailableHud": {
     "message": "Ustawienia dźwięku są niedostępne dla tego wideo"
   },
+  "extensionUpdatedNotice": {
+    "message": "Rozszerzenie zostało zaktualizowane. Odśwież stronę, aby dokończyć.",
+    "description": "Notice in the player when the extension was updated while the page was open; until the page is reloaded, settings and the sleep timer do not work there."
+  },
   "audioDelayNotice": {
     "message": "Na tym urządzeniu audio dźwięk spóźnia się względem obrazu o około $DELAY$ ms. Aby to naprawić, wyłącz efekty dźwięku i wzmocnienie głośności, a potem odśwież stronę.",
     "description": "Player settings, Audio section: a note below the audio rows when audio effects or volume boost make the sound lag the picture noticeably on the current output device. $DELAY$ is a whole number of milliseconds, such as 140.",

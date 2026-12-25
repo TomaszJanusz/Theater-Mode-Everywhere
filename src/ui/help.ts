@@ -142,7 +142,7 @@ export function createHelp(ctx: PlayerChromeContext) {
       title: ctx.t('keyboardShortcutsTitle'),
       closeLabel: ctx.t('dialogClose'),
       content: renderGroups(ctx.t, shortcuts, ctx.ui().seekForwardHold),
-      actions: [{ label: ctx.t('helpCustomizeShortcuts'), kind: 'secondary', value: false, run: () => requestOptionsPage('shortcuts') }],
+      actions: [{ label: ctx.t('helpCustomizeShortcuts'), kind: 'secondary', value: false, run: () => { if (!ctx.actions.reportLostExtension()) requestOptionsPage('shortcuts'); } }],
       size: 'large',
       scrollable: true,
       initialFocus: 'close',
