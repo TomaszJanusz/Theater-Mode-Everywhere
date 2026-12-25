@@ -187,7 +187,10 @@ describe('Netflix selected subtitle track', () => {
   const FORCED_OFF = 'T:2:0;1;pl;1;1;0;0;';
   const POLISH = 'T:2:1;1;pl;0;0;0;0;';
   const ENGLISH = 'T:2:1;1;en;0;0;0;0;';
-  const tracks = parseNetflixTextTracks([{ trackId: OFF, displayName: 'Aucun', isNoneTrack: true }, ...rawTracks]);
+  // Netflix's name for Off in a language OFF_LABEL_RE does not know, on the forced track it selects for Off.
+  const FORCED_UNKNOWN = 'T:2:0;1;ro;1;1;0;0;';
+  const tracks = parseNetflixTextTracks([{ trackId: OFF, displayName: 'Aucun', isNoneTrack: true }, ...rawTracks,
+    { trackId: FORCED_UNKNOWN, bcp47: 'ro', displayName: 'Dezactivate', isForcedNarrative: true }]);
 
   /** A watch page whose URL, published snapshot and MAIN-world acks the test drives separately. */
   function watchPage(t: TestContext) {
@@ -224,11 +227,11 @@ describe('Netflix selected subtitle track', () => {
     assert.deepEqual(host.requests, [], 'reading the selection never changes it');
   });
 
-  it('has no track for no selection, an off track, an unlisted track, withdrawn captions or another title', t => {
+  it('has no track for no selection, an off or forced track, an unlisted track, withdrawn captions or another title', t => {
     const host = watchPage(t);
     const adapter = new NetflixAdapter();
     assert.equal(adapter.hostCaptionTrack(), null, 'nothing published yet');
-    for (const selected of [undefined, OFF, FORCED_OFF, 'T:2:1;1;fr;0;0;0;0;']) {
+    for (const selected of [undefined, OFF, FORCED_OFF, FORCED_UNKNOWN, 'T:2:1;1;fr;0;0;0;0;']) {
       host.publish('1', selected);
       assert.equal(adapter.hostCaptionTrack(), null, String(selected));
     }
@@ -237,5 +240,28 @@ describe('Netflix selected subtitle track', () => {
     host.publish('1', ENGLISH);
     host.open('2');
     assert.equal(adapter.hostCaptionTrack(), null, 'the snapshot still describes the previous title');
+  });
+
+  it('asks Netflix only for a change, and turns its own subtitles off only for the viewer', async t => {
+    const host = watchPage(t);
+    const adapter = new NetflixAdapter();
+    const show = () => adapter.activateCaptionTrack(`netflix:${ENGLISH}`);
+    host.publish('1', ENGLISH);
+    assert.deepEqual(await show(), { status: 'active', delivery: 'host', cues: [] });
+    host.publish('1', undefined, false);
+    assert.equal((await adapter.activateCaptionTrack(null)).status, 'off');
+    host.publish('1', ENGLISH);
+    await show();
+    host.open('2');
+    await adapter.activateCaptionTrack(null);
+    adapter.invalidate();
+    await adapter.activateCaptionTrack(null);
+    assert.deepEqual(host.requests, [], 'a mirrored track, a withdrawn list, another title and a reset');
+
+    host.publish('2', ENGLISH);
+    await show();
+    await adapter.activateCaptionTrack(null);
+    await adapter.activateCaptionTrack(`netflix:${POLISH}`);
+    assert.deepEqual(host.requests, [null, POLISH].map(trackId => ({ trackId, videoId: '2' })));
   });
 });
