@@ -10,6 +10,7 @@ import { bundleQueryModules } from '../test-utils/query-bundle';
 import { readStylesheet } from '../test-utils/styles';
 import { sharedTestBrowser } from '../test-utils/test-browser';
 import { selectTestEngines } from '../test-utils/test-engines';
+import { waitForAsync } from '../test-utils/wait-for-async';
 
 const ROOT = path.resolve(__dirname, '../..');
 const bundles = Promise.all([
@@ -89,11 +90,11 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
       assert.equal(await page.locator('.te-dialog-btn-primary').evaluate(el => el.getRootNode() instanceof ShadowRoot
         ? (el.getRootNode() as ShadowRoot).activeElement === el : document.activeElement === el), true);
       await page.locator('.te-dialog-btn-secondary').click();
-      await page.waitForFunction(async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
+      await waitForAsync(page, async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
       assert.equal(saved.videoActivator, undefined, 'No never writes an enabled setting');
       for (let i = 0; i < 2; i++) {
         await toggle(page, surface);
-        await page.waitForFunction(async enabled => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === enabled, i === 0);
+        await waitForAsync(page, async enabled => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === enabled, i === 0);
       }
       assert.equal(await dialog.count(), 0, 'remembered No suppresses the next offer');
       // A fresh profile/cleared answer can accept the same shared prompt.
@@ -102,7 +103,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
       await dialog.waitFor();
       await page.locator('.te-dialog-btn-primary').click();
       await observer.waitForFunction(() => document.querySelector<HTMLInputElement>('#video-activator-toggle')?.checked);
-      await observer.waitForFunction(async () => {
+      await waitForAsync(observer, async () => {
         const data = await chrome.storage.sync.get(['videoActivator', 'videoActivatorPromptAnswer']);
         return data.videoActivator === true && data.videoActivatorPromptAnswer === true;
       });
@@ -110,7 +111,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
       // An existing explicit opt-in never prompts, even without an answer.
       await page.evaluate(() => chrome.storage.sync.set({ autoEnterTheater: true, videoActivatorPromptAnswer: null }));
       await toggle(page, surface);
-      await page.waitForFunction(async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === false);
+      await waitForAsync(page, async () => (await chrome.storage.sync.get('autoEnterTheater')).autoEnterTheater === false);
       assert.equal(await dialog.count(), 0);
     });
   }
@@ -147,7 +148,7 @@ for (const engine of selectTestEngines([chromium, firefox], engine => engine.nam
     await toggle(page, 'player');
     await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Escape');
-    await page.waitForFunction(async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
+    await waitForAsync(page, async () => (await chrome.storage.sync.get('videoActivatorPromptAnswer')).videoActivatorPromptAnswer === false);
     assert.equal(saved.videoActivator, false);
   });
 }

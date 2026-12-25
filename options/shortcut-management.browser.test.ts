@@ -10,6 +10,7 @@ import { bundleModules } from '../src/test-utils/player-boot';
 import { readStylesheet } from '../src/test-utils/styles';
 import { sharedTestBrowser } from '../src/test-utils/test-browser';
 import { testEngines } from '../src/test-utils/test-engines';
+import { waitForAsync } from '../src/test-utils/wait-for-async';
 import { defaultShortcuts } from '../src/ui/shortcuts';
 
 const html = readFileSync(new URL('./options.html', import.meta.url), 'utf8').replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
@@ -108,11 +109,11 @@ for (const engine of testEngines()) {
 
       await field('toggle-mute').press('Control+Shift+KeyK');
       await shows('toggle-mute', expected.recorded);
-      await page.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.toggleMute === 'Ctrl+Shift+K');
+      await waitForAsync(page, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.toggleMute === 'Ctrl+Shift+K');
 
       await field('navigate-up').press('KeyQ');
       await shows('navigate-up', qwerty ? 'Q' : 'A');
-      await page.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.navigateUp === 'KeyQ');
+      await waitForAsync(page, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.navigateUp === 'KeyQ');
 
       // A conflict names the key by its legend; keeping the assignment restores the field.
       await field('toggle-captions').press('ArrowLeft');
@@ -219,7 +220,7 @@ for (const engine of testEngines()) {
     await search.fill('shift+q');
     assert.deepEqual(await visibleFields(), ['toggle-playlist']);
     await page.locator('#shortcut-toggle-playlist').press('Control+Shift+KeyY');
-    await page.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.togglePlaylist === 'Ctrl+Shift+Y');
+    await waitForAsync(page, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts.togglePlaylist === 'Ctrl+Shift+Y');
     await page.waitForFunction(() => (document.getElementById('shortcut-toggle-playlist') as HTMLInputElement).value === 'Ctrl+Shift+Y');
     await page.locator('#shortcut-toggle-playlist').blur();
     assert.deepEqual(await visibleFields(), ['toggle-playlist']);

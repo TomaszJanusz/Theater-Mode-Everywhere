@@ -7,6 +7,7 @@ import { sharedEngineBrowsers } from '../test-utils/engine-browsers';
 import { SERVE_SETTING_UPDATES, bootPlayer, bundlePlayer, enterTheater } from '../test-utils/player-boot';
 import { testEngines } from '../test-utils/test-engines';
 import { canvasVideoFixture, serveFixture } from '../test-utils/video-fixtures';
+import { waitForAsync } from '../test-utils/wait-for-async';
 
 const browsers = sharedEngineBrowsers();
 const BUNDLE = bundlePlayer([SERVE_SETTING_UPDATES]);
@@ -208,7 +209,7 @@ describe('audio track menu and per-service preference', () => {
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => (window as unknown as { __audioChanges: string[] }).__audioChanges.includes('de'));
       assert.deepEqual(await enabled(page), [false, false, true, false]);
-      await page.waitForFunction(async () => (await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost?.['player-boot.test'] === 'de');
+      await waitForAsync(page, async () => (await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost?.['player-boot.test'] === 'de');
 
       await openAudioMenu(page);
       await rows(page).nth(3).click();
@@ -219,7 +220,7 @@ describe('audio track menu and per-service preference', () => {
       const reset = page.locator('.theater-audio-track-reset');
       assert.equal(await reset.textContent(), 'Default');
       await reset.click();
-      await page.waitForFunction(async () => !(await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost?.['player-boot.test']);
+      await waitForAsync(page, async () => !(await chrome.storage.sync.get('audioPreferenceByHost')).audioPreferenceByHost?.['player-boot.test']);
       assert.equal(await reset.isHidden(), true);
       assert.deepEqual(await enabled(page), [false, false, false, true], 'resetting keeps the current track');
     });

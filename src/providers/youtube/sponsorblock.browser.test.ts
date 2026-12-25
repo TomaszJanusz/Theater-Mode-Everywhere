@@ -12,6 +12,7 @@ import { bundleQueryModules } from '../../test-utils/query-bundle';
 import { readStylesheet } from '../../test-utils/styles';
 import { sharedTestBrowser } from '../../test-utils/test-browser';
 import { selectTestEngines, skipUnlessEngine } from '../../test-utils/test-engines';
+import { waitForAsync } from '../../test-utils/wait-for-async';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const MEDIA = readFileSync(path.join(ROOT, 'test/fixtures/vod.webm'));
@@ -177,11 +178,11 @@ it('Features switch has an accessible name, defaults on and persists through sha
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#sponsorblock-toggle')!.checked);
   await page.locator('label[for=sponsorblock-toggle]').click();
   assert.equal(await toggle.isChecked(), false);
-  await page.waitForFunction('chrome.storage.sync.get().then(saved => saved.sponsorBlockMarkers === false)');
+  await waitForAsync(page, async () => (await chrome.storage.sync.get('sponsorBlockMarkers')).sponsorBlockMarkers === false);
   await toggle.focus();
   await page.keyboard.press('Space');
   assert.equal(await toggle.isChecked(), true);
-  await page.waitForFunction('chrome.storage.sync.get().then(saved => saved.sponsorBlockMarkers === true)');
+  await waitForAsync(page, async () => (await chrome.storage.sync.get('sponsorBlockMarkers')).sponsorBlockMarkers === true);
   await page.screenshot({ path: '/tmp/tme57-features-switch.png' });
 });
 

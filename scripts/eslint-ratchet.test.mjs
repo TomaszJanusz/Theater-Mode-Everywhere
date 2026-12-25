@@ -53,3 +53,21 @@ test('bulk baseline rejects new size/HTML violations and pruning removes resolve
   assert.deepEqual(baseline(), {});
   assert.equal(lint().status, 0);
 });
+
+test('waits that would pass on a promise are rejected in tests and in the smoke scripts', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'tme-eslint-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'src'));
+  const lint = (file, source) => {
+    writeFileSync(join(cwd, 'src', file), source);
+    const result = spawnSync(process.execPath, [eslintBin, `src/${file}`, '--config', config], { cwd, encoding: 'utf8', timeout: 30_000 });
+    assert.ifError(result.error);
+    return result.stdout + result.stderr;
+  };
+  for (const file of ['wait.browser.test.ts', 'smoke.ts']) {
+    const lines = ['async () => ready()', 'async function () { return ready(); }', "'read().then(value => value)'"]
+      .map(predicate => `await page.waitForFunction(${predicate});`);
+    assert.equal(lint(file, `${lines.join('\n')}\n`).match(/does not await a promise/g)?.length, lines.length, file);
+    assert.equal(lint(file, "await page.waitForFunction(() => ready());\nawait page.waitForFunction('ready()');\n"), '', file);
+  }
+});

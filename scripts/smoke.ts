@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { type BrowserContext, type Page } from 'playwright';
 
+import { waitForAsync } from '../src/test-utils/wait-for-async';
+
 
 import { runBrowsers } from './smoke/browsers';
 import { fail, extensionWorker, waitForPlayer, theaterEntered, THEATER_VIDEO_CLASS, PARENT_HOST, PARENT_BLACKLIST, ROOT, timeScenario, setBlacklist } from './smoke/helpers';
@@ -36,7 +38,7 @@ export async function assertShortcutManagement(page: Page, context: BrowserConte
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#shortcut-toggle-mute').press('f');
       await dialog.locator('.te-dialog-btn-primary').click();
-      await options.waitForFunction(async () => {
+      await waitForAsync(options, async () => {
         const { shortcuts } = await chrome.storage.sync.get('shortcuts');
         return shortcuts?.toggleMute === 'F' && shortcuts?.toggleFullscreen === '';
       });
@@ -53,25 +55,25 @@ export async function assertShortcutManagement(page: Page, context: BrowserConte
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('[data-shortcut="toggleFullscreen"]').click();
       await dialog.locator('.te-dialog-btn-primary').click();
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleFullscreen === 'F');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleFullscreen === 'F');
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#reset-shortcuts-btn').click();
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleMute === 'M');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggleMute === 'M');
       await second.goto(new URL('options/options.html#shortcuts', worker.url()).href);
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await second.waitForSelector('.options-body[aria-busy="false"]');
       await Promise.all([options.locator('#shortcut-toggle-mute').press('Control+M'), second.locator('#shortcut-controls-pin').press('Shift+U')]);
-      await options.waitForFunction(async () => {
+      await waitForAsync(options, async () => {
         const { shortcuts } = await chrome.storage.sync.get('shortcuts');
         return shortcuts?.toggleMute === 'Ctrl+M' && shortcuts?.toggleControlsPin === 'Shift+U';
       });
       // The Navigation group records a key's position, whatever this layout prints there: an AZERTY-style Q on the A position.
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#shortcut-navigate-left').evaluate(input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', code: 'KeyJ', bubbles: true, cancelable: true })));
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.navigateLeft === 'KeyJ');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.navigateLeft === 'KeyJ');
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#reset-shortcuts-btn').click();
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.navigateLeft === 'KeyA');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.navigateLeft === 'KeyA');
       // Live custom entry keys replace their defaults without a reload.
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#shortcut-toggle-fullscreen').press('g');
@@ -96,7 +98,7 @@ export async function assertShortcutManagement(page: Page, context: BrowserConte
       await options.waitForSelector('.options-body[aria-busy="false"]');
       await options.locator('#shortcut-toggle').press('Shift+T');
       await dialog.locator('.te-dialog-btn-primary').click(); // Move from Cycle video.
-      await options.waitForFunction(async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggle === 'Shift+T');
+      await waitForAsync(options, async () => (await chrome.storage.sync.get('shortcuts')).shortcuts?.toggle === 'Shift+T');
       await page.waitForFunction(() => document.documentElement.getAttribute('data-theater-everywhere-entry-shortcuts')?.includes('"fullscreen":"G"') && document.documentElement.getAttribute('data-theater-everywhere-entry-shortcuts')?.includes('"toggle":"Shift+T"'));
       await page.bringToFront();
       await page.locator('video#player').click();

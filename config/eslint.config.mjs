@@ -22,6 +22,13 @@ const strict = process.argv.some((arg, index, args) =>
 const budgetLevel = strict ? 'error' : 'warn';
 const htmlMessage = 'Use the safe DOM builder (src/localized-markup.ts: localizedMarkup) or textContent instead of HTML strings.';
 
+// Playwright takes the promise as a pass without awaiting it, so such a wait is over at once.
+const asyncWaitMessage = 'waitForFunction does not await a promise: use waitForAsync (src/test-utils/wait-for-async.ts).';
+const asyncWaits = [
+  { selector: 'CallExpression[callee.property.name="waitForFunction"] > :function.arguments[async=true]', message: asyncWaitMessage },
+  { selector: 'CallExpression[callee.property.name="waitForFunction"] > Literal.arguments[value=/\\.then\\(|\\basync\\b/]', message: asyncWaitMessage },
+];
+
 export default [
   {
     ignores: [
@@ -82,6 +89,7 @@ export default [
       }],
       'max-lines': [budgetLevel, { max: 600, skipBlankLines: true, skipComments: true }],
       'no-restricted-syntax': ['error',
+        ...asyncWaits,
         {
           selector: 'AssignmentExpression > MemberExpression.left[computed=false][property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/]',
           message: htmlMessage,
@@ -109,6 +117,9 @@ export default [
   },
   {
     files: testFiles,
-    rules: { 'max-lines': [budgetLevel, { max: 800, skipBlankLines: true, skipComments: true }] },
+    rules: {
+      'max-lines': [budgetLevel, { max: 800, skipBlankLines: true, skipComments: true }],
+      'no-restricted-syntax': ['error', ...asyncWaits],
+    },
   },
 ];

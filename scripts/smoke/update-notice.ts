@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { waitForAsync } from '../../src/test-utils/wait-for-async';
 import { PENDING_UPDATE_KEY } from '../../src/update-notice';
 
 import { extensionWorker, fail, timeScenario, waitForPlayer, type BrowserContext, type ExtensionBackground, type Page } from './helpers';
@@ -19,7 +20,7 @@ type Probe = Page | ExtensionBackground;
 async function settled(probe: Probe, announced: boolean, what: string): Promise<void> {
   const args = { key: PENDING_UPDATE_KEY, announced };
   if ('waitForFunction' in probe) {
-    await probe.waitForFunction(async ({ key, announced }) => (key in await chrome.storage.local.get(key)) === announced
+    await waitForAsync(probe, async ({ key, announced }) => (key in await chrome.storage.local.get(key)) === announced
       && await chrome.action.getBadgeText({}) === (announced ? 'NEW' : ''), args).catch(() => fail(`${what}: the announcement or badge did not follow`));
     return;
   }
