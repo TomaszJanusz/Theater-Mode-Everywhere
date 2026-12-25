@@ -3,7 +3,7 @@ import type { AudioTrackList } from '../../media-features/types';
 
 import {
   AUDIO_ACK, AUDIO_CHANGE, AUDIO_QUERY, AUDIO_SELECT, AUDIO_SNAPSHOT, AUDIO_STOP, AUDIO_TIMEOUT,
-  parseAudioAck, parseAudioSnapshot, type AudioRequest, type AudioSelect, type AudioSnapshot
+  netflixAudioPage, parseAudioAck, parseAudioSnapshot, type AudioRequest, type AudioSelect, type AudioSnapshot
 } from './audio-bridge';
 import { findNetflixPlayerRoot, netflixWatchId } from './session';
 
@@ -36,7 +36,7 @@ export class NetflixAudioClient {
     const root = findNetflixPlayerRoot(document);
     if (!this.video?.isConnected || !root?.contains(this.video)) this.video = root?.querySelector('video') ?? this.video;
     return !this.disposed && !this.suspended && this.video?.isConnected && mediaId && mediaProviderIntegrationEnabled('netflix')
-      ? { requestId: nextId(), clientId: this.clientId, pageHref: window.location.href, mediaId } : null;
+      ? { requestId: nextId(), clientId: this.clientId, pageHref: netflixAudioPage(), mediaId } : null;
   }
 
   private snapshot(): AudioSnapshot | null {

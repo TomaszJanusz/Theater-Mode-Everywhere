@@ -5,7 +5,7 @@ import type { NavigationObserver } from '../../platform/navigation-visit';
 
 import {
   AUDIO_ACK, AUDIO_CHANGE, AUDIO_EVENTS, AUDIO_QUERY, AUDIO_SELECT, AUDIO_SNAPSHOT, AUDIO_STOP, AUDIO_TIMEOUT,
-  netflixAudioTrack, parseAudioQuery, parseAudioSelect, type AudioQuery, type AudioSelect
+  netflixAudioPage, netflixAudioTrack, parseAudioQuery, parseAudioSelect, type AudioQuery, type AudioSelect
 } from './audio-bridge';
 import { NETFLIX_HARVEST_EVENT, netflixVideoId } from './page';
 import { findNetflixPlayerRoot, netflixWatchId, readNetflixPlayerAppApi, type NetflixSessionPlayer } from './session';
@@ -36,7 +36,7 @@ function context(video: HTMLVideoElement): Context | null {
       const element = player.getElement?.();
       if (!(element instanceof Element) || !element.isConnected || !root.contains(element)
         || (element !== video && !element.contains(video))) continue;
-      return { sessionId, player, root, video, pageHref: window.location.href, mediaId };
+      return { sessionId, player, root, video, pageHref: netflixAudioPage(), mediaId };
     } catch { /* Another loading session must not obscure the watch session. */ }
   }
   return null;
@@ -96,7 +96,7 @@ export function installNetflixAudio(navigation: NavigationObserver): () => void 
   const query = (event: Event) => {
     const request = parseAudioQuery((event as CustomEvent<unknown>).detail);
     const video = event.target;
-    if (disposed || !request || !(video instanceof HTMLVideoElement) || request.pageHref !== window.location.href
+    if (disposed || !request || !(video instanceof HTMLVideoElement) || request.pageHref !== netflixAudioPage()
       || request.mediaId !== netflixWatchId(window.location.pathname)) return;
     if (!video.isConnected || !mediaProviderIntegrationEnabled('netflix')) { clear(request.clientId); return; }
     let owner = owners.get(request.clientId);
