@@ -132,8 +132,7 @@
       "file": 10
     },
     "src/platform": {
-      "hostCheck": 2,
-      "domain": 2,
+      "domain": 1,
       "identifier": 2,
       "file": 1
     },
