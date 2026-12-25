@@ -120,6 +120,8 @@ export class MediaFeaturesController {
   /** Armed per media: a saved language is restored, else the host's own caption selection is mirrored, once. */
   private captionRestorePending = true;
   private lastLanguagePref: CaptionLanguageChoice | null = null;
+  /** The track last shown, whoever chose it: turning captions back on returns to it, not to another variant of its language. */
+  private lastTrack: CaptionTrack | null = null;
   private captionStyle: CaptionStyle = { ...DEFAULT_CAPTION_STYLE };
   private onCaptionChange?: () => void;
   private onSubtitleLayoutChange?: (on: boolean) => void;
@@ -783,6 +785,7 @@ export class MediaFeaturesController {
   private persistAfterActivate(id: string | null, on: boolean, persist: boolean): void {
     const track = on && id ? this.tracks.find((item) => item.id === id) : undefined;
     if (on && track) {
+      this.lastTrack = track;
       const language = normalizeLanguageCode(track.language);
       const label = normalizeCaptionLabel(track.label);
       if (!language && !label) return;
@@ -911,20 +914,17 @@ export class MediaFeaturesController {
   }
 
   /**
-   * Queues a toggle using the last preferred language, reporting unavailable
-   * tracks or executing the shared activation/deactivation lifecycle.
+   * Queues a toggle that turns captions off, or turns the track last shown back on;
+   * if that track is not listed, the last language decides. No tracks is reported as such.
    * @returns The toggle outcome after previously queued caption work finishes.
    */
   async toggleCaptions(): Promise<CaptionToggleResult> {
     return this.enqueue(async () => {
-      if (this.disposed || this.tracks.length === 0) {
-        this.emitCaptionHud('none');
-        return 'none';
-      }
-      if (this.captionsAreOn()) {
-        return this.runCaptionOperation(null);
-      }
-      const match = pickCaptionTrack(this.tracks, this.lastLanguagePref || this.captionPreference);
+      if (this.tracks.length > 0 && this.captionsAreOn()) return this.runCaptionOperation(null);
+      const last = this.lastTrack;
+      // Native track ids are list positions, so the label must agree too.
+      const match = this.tracks.find((track) => track.id === last?.id && track.label === last.label)
+        || pickCaptionTrack(this.tracks, this.lastLanguagePref);
       if (!match) {
         this.emitCaptionHud('none');
         return 'none';

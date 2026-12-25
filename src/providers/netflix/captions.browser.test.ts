@@ -159,6 +159,25 @@ describe('Netflix subtitle selection in the TME menu', () => {
       assert.deepEqual(await writes(page), [], 'no title change writes to Netflix, Off included');
     });
 
+    it(`turns the variant Netflix showed back on after Off, writing once per change, in ${engine}`, { timeout: 60_000 }, async t => {
+      // The list also has Spanish (Latin America), first.
+      const page = await open(t, engine, SPAIN);
+      await menuShows(page, 'hiszpański (Hiszpania)');
+      await page.keyboard.press('c');
+      await menuShows(page, 'Off');
+      await page.keyboard.press('c');
+      await menuShows(page, 'hiszpański (Hiszpania)');
+      assert.deepEqual(await writes(page), [OFF, SPAIN]);
+
+      // Turned back on in Netflix's own menu meanwhile: there is nothing left to change.
+      await choose(page, 'Off');
+      await menuShows(page, 'Off');
+      await pickInNetflix(page, SPAIN);
+      await page.keyboard.press('c');
+      await menuShows(page, 'hiszpański (Hiszpania)');
+      assert.deepEqual(await writes(page), [OFF, SPAIN, OFF]);
+    });
+
     it(`does not show the previous title's track while the next one loads, in ${engine}`, { timeout: 60_000 }, async t => {
       const page = await open(t, engine, OFF);
       await menuShows(page, 'Off');

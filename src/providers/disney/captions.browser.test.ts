@@ -134,6 +134,17 @@ describe('Disney+ native captions and the TME subtitle menu', () => {
       assert.deepEqual(await native(page), { painted: true, attr: false }, 'leaving theater gives Disney+ its own cue back');
     });
 
+    it(`turns the variant Disney+ showed back on after Off, without writing to Disney+, in ${engine}`, { timeout: 60_000 }, async t => {
+      const page = await open(t, engine, { enabled: true });
+      // The list also has plain English, first.
+      await ready(page, 'English SDH', 'TME cue');
+      await page.keyboard.press('c');
+      await ready(page, 'Off', '');
+      await page.keyboard.press('c');
+      await ready(page, 'English SDH', 'TME cue');
+      assert.deepEqual(await page.evaluate(() => (window as unknown as { __hive: Hive }).__hive.writes), []);
+    });
+
     it(`says Off and paints nothing when Disney+ shows no caption, in ${engine}`, { timeout: 60_000 }, async t => {
       const page = await open(t, engine, { enabled: false });
       await ready(page, 'Off', '');
